@@ -50,13 +50,13 @@ namespace WinGestures.App
             table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            AddHeader(table, "Anchor scrolling (hold Forward)");
+            AddHeader(table, "Drag scrolling (hold Forward and move)");
             _scrollSpeed = AddNumber(table, "Scroll speed (%)", GestureSettings.MinScrollSpeedPercent, GestureSettings.MaxScrollSpeedPercent, 10, 0,
-                "How quickly scrolling speeds up as you move away from the anchor.");
+                "How far the page scrolls for each bit of mouse movement.");
             _maxSpeed = AddNumber(table, "Maximum scroll speed (notches/s)", (decimal)GestureSettings.MinMaxScrollSpeed, (decimal)GestureSettings.MaxMaxScrollSpeed, 0.5m, 1,
-                "Speed cap. One notch is one click of a normal scroll wheel.");
+                "Caps a fast flick. One notch is one click of a normal scroll wheel.");
             _deadZone = AddNumber(table, "Dead zone (px)", GestureSettings.MinDeadZone, GestureSettings.MaxDeadZone, 1, 0,
-                "No scrolling within this distance of the anchor.");
+                "Moving less than this from where you pressed still counts as a normal Forward click.");
             _invertScroll = AddCheck(table, "Invert scroll direction (mouse down scrolls up)");
 
             AddHeader(table, "Desktop swipes (hold Back)");

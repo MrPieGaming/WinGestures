@@ -6,113 +6,138 @@ namespace WinGestures.Tests
 {
     public class ScrollModelTests
     {
-        private static int Run(ScrollModel m, double seconds, double tick = 0.008)
+        private const double Tick = 0.008;
+
+        /// <summary>Ticks for the given time and returns the total wheel delta sent.</summary>
+        private static int Run(ScrollModel m, double seconds)
         {
             int total = 0;
-            for (double t = 0; t < seconds - 1e-9; t += tick)
+            for (double t = 0; t < seconds - 1e-9; t += Tick)
             {
-                int d = m.Tick(tick);
+                int d = m.Tick(Tick);
                 Assert.InRange(Math.Abs(d), 0, ScrollModel.MaxDeltaPerEvent);
                 total += d;
             }
             return total;
         }
 
+        /// <summary>Moves in small steps with a tick after each, like real mouse input.</summary>
+        private static int Drag(ScrollModel m, double pixels, int steps = 20)
+        {
+            int total = 0;
+            for (int i = 0; i < steps; i++)
+            {
+                m.AddMovement(pixels / steps);
+                int d = m.Tick(Tick);
+                Assert.InRange(Math.Abs(d), 0, ScrollModel.MaxDeltaPerEvent);
+                total += d;
+            }
+            return total + Run(m, 0.1);
+        }
+
         [Fact]
         public void NoScrollInsideDeadZone()
         {
             var m = new ScrollModel(new GestureSettings(), 1.0);
-            m.AddMovement(10); // dead zone is 10
-            Assert.True(m.InDeadZone);
-            Assert.Equal(0, Run(m, 1.0));
+            Assert.Equal(0, Drag(m, 10)); // dead zone is 10
             Assert.False(m.HasLeftDeadZone);
         }
 
         [Fact]
-        public void BelowAnchorScrollsDown_AboveScrollsUp()
+        public void ScrollIsProportionalToMovementBeyondDeadZone()
+        {
+            var m = new ScrollModel(new GestureSettings(), 1.0);
+            int total = Drag(m, 60); // 50 px past the dead zone at 2 units/px
+            Assert.True(m.HasLeftDeadZone);
+            Assert.InRange(total, -101, -99);
+        }
+
+        [Fact]
+        public void TwiceTheMovementScrollsTwiceAsFar()
+        {
+            var s = new GestureSettings { DeadZone = 2 };
+            var a = new ScrollModel(s, 1.0);
+            a.AddMovement(3); // leave the dead zone first
+            var b = new ScrollModel(s, 1.0);
+            b.AddMovement(3);
+            int one = Drag(a, 40);
+            int two = Drag(b, 80);
+            Assert.InRange(two, 2 * one - 2, 2 * one + 2);
+        }
+
+        [Fact]
+        public void StopsWhenTheMouseStops_NoMomentum()
+        {
+            var m = new ScrollModel(new GestureSettings(), 1.0);
+            Assert.NotEqual(0, Drag(m, 100));
+            Assert.Equal(0, Run(m, 2.0));
+        }
+
+        [Fact]
+        public void MouseDownScrollsDown_UpScrollsUp()
         {
             var down = new ScrollModel(new GestureSettings(), 1.0);
-            down.AddMovement(80);
-            Assert.True(Run(down, 1.0) < 0, "below the anchor must produce negative (down) wheel deltas");
-
+            Assert.True(Drag(down, 80) < 0, "moving down must produce negative (down) wheel deltas");
             var up = new ScrollModel(new GestureSettings(), 1.0);
-            up.AddMovement(-80);
-            Assert.True(Run(up, 1.0) > 0);
+            Assert.True(Drag(up, -80) > 0);
         }
 
         [Fact]
         public void InvertFlipsDirection()
         {
             var m = new ScrollModel(new GestureSettings { InvertScroll = true }, 1.0);
-            m.AddMovement(80);
-            Assert.True(Run(m, 1.0) > 0);
+            Assert.True(Drag(m, 80) > 0);
         }
 
         [Fact]
-        public void KeepsScrollingWithoutMovement()
+        public void ReversingScrollsBackAtOnce()
         {
             var m = new ScrollModel(new GestureSettings(), 1.0);
-            m.AddMovement(60);
-            int first = Run(m, 1.0);
-            int second = Run(m, 1.0);
-            Assert.NotEqual(0, first);
-            Assert.InRange(second, first - 2, first + 2); // steady speed, no decay
+            Drag(m, 100);
+            m.AddMovement(-3);
+            Assert.True(m.Tick(Tick) > 0);
         }
 
         [Fact]
-        public void SpeedIncreasesWithDistance()
+        public void SpeedPercentScales()
         {
-            var near = new ScrollModel(new GestureSettings(), 1.0);
-            near.AddMovement(30);
-            var far = new ScrollModel(new GestureSettings(), 1.0);
-            far.AddMovement(100);
-            Assert.True(Math.Abs(far.Velocity) > Math.Abs(near.Velocity));
+            var normal = new ScrollModel(new GestureSettings(), 1.0);
+            var fast = new ScrollModel(new GestureSettings { ScrollSpeedPercent = 200 }, 1.0);
+            Assert.Equal(normal.UnitsPerPixel * 2, fast.UnitsPerPixel, 6);
         }
 
         [Fact]
-        public void SpeedIsCappedAtMaximum()
+        public void FastFlickIsCappedWithoutBacklog()
         {
-            var s = new GestureSettings { MaxScrollSpeed = 4 };
-            var m = new ScrollModel(s, 1.0);
-            m.AddMovement(100000);
-            Assert.Equal(4 * 120, Math.Abs(m.Velocity), 6);
-            int total = Run(m, 2.0);
-            Assert.InRange(Math.Abs(total), 2 * 4 * 120 - 120, 2 * 4 * 120 + 10);
+            var m = new ScrollModel(new GestureSettings { MaxScrollSpeed = 10 }, 1.0);
+            m.AddMovement(5000); // one huge movement
+            int first = m.Tick(Tick);
+            Assert.Equal(-(int)(10 * 120 * Tick), first); // 9 units: the per-tick cap
+            Assert.Equal(0, Run(m, 1.0));                 // the rest is dropped, not queued
         }
 
         [Fact]
-        public void OffsetIsClampedSoReversalIsImmediate()
+        public void SmallMovementsAccumulateFractions()
         {
-            var m = new ScrollModel(new GestureSettings(), 1.0);
-            m.AddMovement(5000);
-            Assert.Equal(m.MaxDistance, m.Offset, 6);
-            // Moving back by the clamp distance plus a bit crosses to the other side at once.
-            m.AddMovement(-(m.MaxDistance * 2));
-            Assert.True(m.Velocity > 0);
+            var m = new ScrollModel(new GestureSettings { DeadZone = 2 }, 1.0);
+            m.AddMovement(2.1);
+            int total = 0;
+            for (int i = 0; i < 200; i++)
+            {
+                m.AddMovement(0.2); // 0.4 units each: less than one unit per tick
+                total += m.Tick(Tick);
+            }
+            Assert.InRange(total, -81, -78); // 200 * 0.4 = 80 units in all
         }
 
         [Fact]
-        public void SlowSpeedsAccumulateFractions()
+        public void DpiScaleKeepsTheFeelTheSame()
         {
-            var m = new ScrollModel(new GestureSettings(), 1.0);
-            m.AddMovement(14); // just past the dead zone: well under one unit per tick
-            double perTick = Math.Abs(m.Velocity) * 0.008;
-            Assert.True(perTick < 1, "test needs a sub-unit speed, got " + perTick);
-            int total = Run(m, 3.0);
-            Assert.True(total < 0, "fractions must add up to whole wheel units");
-            Assert.InRange(Math.Abs(total), (int)(Math.Abs(m.Velocity) * 3) - 2, (int)(Math.Abs(m.Velocity) * 3) + 2);
-        }
-
-        [Fact]
-        public void EnteringDeadZoneStopsAtOnce_NoMomentum()
-        {
-            var m = new ScrollModel(new GestureSettings(), 1.0);
-            m.AddMovement(120);
-            Run(m, 0.5);
-            m.AddMovement(-120);
-            Assert.True(m.InDeadZone);
-            Assert.Equal(0, m.Tick(0.008));
-            Assert.Equal(0, Run(m, 1.0));
+            var s = new GestureSettings();
+            var m1 = new ScrollModel(s, 1.0);
+            var m2 = new ScrollModel(s, 2.0);
+            Assert.Equal(m1.DeadZonePixels * 2, m2.DeadZonePixels, 6);
+            Assert.Equal(Drag(m1, 60), Drag(m2, 120));
         }
 
         [Fact]
@@ -120,51 +145,7 @@ namespace WinGestures.Tests
         {
             var m = new ScrollModel(new GestureSettings { MaxScrollSpeed = 40 }, 1.0);
             m.AddMovement(100000);
-            int d = m.Tick(5.0); // stalled timer
-            Assert.InRange(Math.Abs(d), 1, ScrollModel.MaxDeltaPerEvent);
-            Assert.InRange(Math.Abs(m.Tick(0.008)), 0, ScrollModel.MaxDeltaPerEvent);
-        }
-
-        [Fact]
-        public void DpiScaleScalesDistances()
-        {
-            var s = new GestureSettings();
-            var m1 = new ScrollModel(s, 1.0);
-            var m2 = new ScrollModel(s, 2.0);
-            Assert.Equal(m1.DeadZonePixels * 2, m2.DeadZonePixels, 6);
-            Assert.Equal(m1.MaxDistance * 2, m2.MaxDistance, 6);
-            m1.AddMovement(50);
-            m2.AddMovement(100);
-            Assert.Equal(m1.Velocity, m2.Velocity, 6);
-        }
-
-        private static double NotchesPerSecondAt(double pixelsPastDeadZone)
-        {
-            var s = new GestureSettings();
-            var m = new ScrollModel(s, 1.0);
-            m.AddMovement(s.DeadZone + pixelsPastDeadZone);
-            return Math.Abs(m.Velocity) / ScrollModel.WheelDelta;
-        }
-
-        [Fact]
-        public void DefaultsCreepNearTheAnchor()
-        {
-            Assert.InRange(NotchesPerSecondAt(10), 0.2, 0.6);
-        }
-
-        [Fact]
-        public void DefaultsRespondQuickly()
-        {
-            Assert.InRange(NotchesPerSecondAt(30), 1.5, 2.2);
-            Assert.InRange(NotchesPerSecondAt(60), 4.0, 5.5);
-        }
-
-        [Fact]
-        public void DefaultCapIsReachedWithinComfortableReach()
-        {
-            var m = new ScrollModel(new GestureSettings(), 1.0);
-            Assert.InRange(m.MaxDistance - m.DeadZonePixels, 110, 160);
-            Assert.Equal(GestureSettings.DefaultMaxScrollSpeed, NotchesPerSecondAt(1000), 6);
+            Assert.InRange(Math.Abs(m.Tick(5.0)), 1, ScrollModel.MaxDeltaPerEvent);
         }
     }
 }

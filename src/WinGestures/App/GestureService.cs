@@ -15,7 +15,7 @@ namespace WinGestures.App
     /// event, queues a small record and returns. Nothing else happens in the callback.
     ///
     /// Worker thread: drains the queue into <see cref="GestureEngine"/>, sends the resulting
-    /// input with SendInput, drives anchor scrolling from a timer and checks the hook heartbeat.
+    /// input with SendInput, sends drag-scroll wheel deltas from a timer and checks the hook heartbeat.
     /// </summary>
     internal sealed class GestureService : IDisposable
     {
@@ -201,7 +201,8 @@ namespace WinGestures.App
             double lastTick = Now;
             while (!_stopping)
             {
-                int wait = _engine.State == GestureState.Scrolling ? ScrollTickMs
+                int untilTick = ScrollTickMs - (int)((Now - lastTick) * 1000);
+                int wait = _engine.State == GestureState.Scrolling ? Math.Max(1, Math.Min(ScrollTickMs, untilTick))
                     : _engine.IsActive ? ActiveCheckMs
                     : Timeout.Infinite;
                 _signal.WaitOne(wait);
@@ -219,12 +220,17 @@ namespace WinGestures.App
                     double now = Now;
                     if (_engine.IsActive) CheckHeartbeat(now);
 
-                    if (_engine.State == GestureState.Scrolling)
+                    if (_engine.State != GestureState.Scrolling)
                     {
+                        lastTick = now;
+                    }
+                    else if (now - lastTick >= (ScrollTickMs - 1) / 1000.0)
+                    {
+                        // Wheel output at a steady ~125 Hz, however fast mouse events arrive.
                         int delta = _engine.Tick(now - lastTick);
                         if (delta != 0 && !InputSender.Wheel(delta)) Logger.Debug("wheel input was blocked");
+                        lastTick = now;
                     }
-                    lastTick = now;
                     SetHighResTimer(_engine.State == GestureState.Scrolling);
                 }
                 catch (Exception ex)

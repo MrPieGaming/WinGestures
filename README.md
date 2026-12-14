@@ -7,11 +7,11 @@ Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works wit
   - **left / right**: switch virtual desktop (Win+Ctrl+Arrow). By default swiping **left** goes to the desktop on the **right**, like macOS natural swiping.
   - **down**: nothing
   - One action per press. The pointer stays where it is until you let go.
-- **Hold Forward (upper thumb button) to scroll from an anchor**
-  - Where you press becomes an invisible anchor. Move below it to scroll down, above it to scroll up.
-  - It keeps scrolling while you hold the mouse away from the anchor, even without moving. Further away = faster, up to a cap.
-  - A small dead zone around the anchor stops scrolling. Releasing the button stops at once. No momentum.
-  - The pointer moves normally while you scroll, and the scrolling goes to whatever is under it, as with a scroll wheel. If you move past the point where full speed is reached, the anchor follows along, so moving back slows down or reverses the scroll straight away.
+- **Hold Forward (upper thumb button) and move to drag-scroll**
+  - Works like a finger: the page scrolls as you move the mouse up or down, in proportion to how far you move, and stops the moment you stop. Move down to scroll down, up to scroll up (or the other way round with **Invert scroll direction**).
+  - Smooth: the movement is sent as a fine stream of small scroll steps. Vertical only, no momentum.
+  - The pointer moves normally, and the scrolling goes to whatever is under it, as with a scroll wheel.
+  - A small dead zone around where you pressed lets a press with a slight wobble still count as a click.
 - **Just click** Back or Forward (press and release without swiping or leaving the dead zone) and you get a normal Back / Forward click.
 - Everything else your mouse does passes through untouched.
 
@@ -59,9 +59,9 @@ Only one copy runs at a time; starting it again just tells you it is already run
 
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| Scroll speed | 100 % | 10–400 % | How quickly the scroll speed grows as you move away from the anchor. |
-| Maximum scroll speed | 15 notches/s | 0.5–40 | Speed cap. One notch = one click of a normal scroll wheel (usually 3 lines). |
-| Dead zone | 10 px | 2–100 | No scrolling within this distance of the anchor. |
+| Scroll speed | 100 % | 10–400 % | How far the page scrolls per bit of mouse movement. At 100 %, each pixel of mouse movement scrolls about 1.7 px of a typical web page. |
+| Maximum scroll speed | 30 notches/s | 0.5–40 | Caps a very fast flick; movement beyond it is dropped, never queued. One notch = one click of a normal scroll wheel (usually 3 lines). |
+| Dead zone | 10 px | 2–100 | Moving less than this (up or down) from where you pressed Forward still counts as a normal Forward click. |
 | Invert scroll direction | off | | On: moving the mouse down scrolls up. |
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
 | Invert desktop direction | off | | Off = natural (swipe left → desktop on the right). On: swipe left → desktop on the left. |
@@ -71,7 +71,7 @@ Only one copy runs at a time; starting it again just tells you it is already run
 
 Distances are in logical pixels and are scaled for each monitor's display scaling, so they feel the same on a 100 % and a 200 % monitor.
 
-Scroll speed grows with distance (to the power 1.4): just past the dead zone it creeps for fine control, and it picks up quickly as you move further. With the defaults, 10 px past the dead zone is about 0.4 notches per second, 30 px about 1.8, 60 px about 4.8, and the cap of 15 notches per second is reached about 135 px out. Moving further does not build up anything: the offset stops at that distance, so moving back towards the anchor slows down or reverses straight away.
+Scrolling follows your hand one to one: the same movement always scrolls the same amount, and the dead zone only counts once per press (after that every movement scrolls). Pointer acceleration in Windows applies, so a quick move scrolls further than a slow one, just as it moves the pointer further.
 
 **Apply** puts changes into effect while the window stays open, so you can tune them as you try; it is greyed out when nothing has changed. **OK** applies and closes, **Cancel** closes without applying anything not yet applied.
 
@@ -129,8 +129,8 @@ Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%
 
 - A low-level mouse hook (`WH_MOUSE_LL`) runs on its own high-priority thread. The callback only decides whether to block the event and queues a small record; all real work happens on a separate worker thread, so Windows never times out (and silently drops) the hook.
 - Thumb-button presses are held back. When you release without a gesture, WinGestures sends the normal click itself with `SendInput`.
-- While Back is held, pointer movement is blocked (so the pointer stays put) and measured instead. While Forward is held, the pointer moves normally and its distance from the anchor is measured.
-- Anchor scrolling runs on a timer (about 125 Hz while scrolling) and sends wheel deltas smaller than 120, carrying the fractions between steps.
+- While Back is held, pointer movement is blocked (so the pointer stays put) and measured instead. While Forward is held, the pointer moves normally and its vertical movement is measured.
+- Drag scrolling is sent on a timer (about 125 Hz while Forward is held): the movement since the last step becomes a wheel delta smaller than 120, with fractions carried between steps.
 - Everything WinGestures injects is tagged, and the hook ignores its own input.
 - While a gesture is held, WinGestures sends itself a tagged 1-pixel "heartbeat" move twice a second, which its hook swallows. If the hook stops seeing heartbeats (lock screen, hook removed by Windows), the gesture is cancelled and the hook is reinstalled, so scrolling can never run away.
 - The hook is reinstalled after resume from sleep and after unlocking. Key combinations are sent as one atomic press-and-release batch, so no modifier key can stay down.

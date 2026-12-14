@@ -3,10 +3,9 @@ using System;
 namespace WinGestures.Core
 {
     /// <summary>
-    /// Anchor scrolling: tracks the vertical offset of the pointer from the anchor and turns it
-    /// into a stream of small wheel deltas over time. The offset is clamped at the full-speed
-    /// distance, which means the anchor follows the pointer beyond it, so moving back responds
-    /// at once. Pure logic, no Win32.
+    /// Drag scrolling while Forward is held: vertical mouse movement scrolls the page in
+    /// proportion, like a finger, and scrolling stops when the mouse stops. Movement is turned
+    /// into small wheel deltas that a timer flushes. Pure logic, no Win32.
     /// </summary>
     public sealed class ScrollModel
     {
@@ -16,112 +15,88 @@ namespace WinGestures.Core
         /// <summary>Largest delta sent in a single wheel event; always below one notch.</summary>
         public const int MaxDeltaPerEvent = WheelDelta - 1;
 
-        /// <summary>Longest time step a single tick may account for, so a stalled timer never causes a burst.</summary>
+        /// <summary>Longest time step a single tick may account for (limits the per-tick cap after a stall).</summary>
         public const double MaxTickSeconds = 0.05;
 
         /// <summary>
-        /// Notches per second at 1 logical pixel beyond the dead zone (before the exponent), at 100 % speed.
-        /// With <see cref="Exponent"/> this gives about 0.4 notches/s at 10 px, 1.8 at 30 px and 4.8 at 60 px.
+        /// Wheel units per logical pixel of mouse movement at 100 % speed. 2 units per pixel moves
+        /// a typical web page about 1.7 px per pixel of mouse travel.
         /// </summary>
-        public const double BaseGain = 0.0154;
+        public const double BaseUnitsPerPixel = 2.0;
 
-        /// <summary>Speed grows with distance to this power: precise near the anchor, but quick to respond.</summary>
-        public const double Exponent = 1.4;
-
-        private readonly double _scale;
-        private readonly double _deadZone;      // physical pixels
-        private readonly double _gain;          // notches/s per logical px^Exponent
-        private readonly double _maxSpeed;      // notches/s
-        private readonly double _maxDistance;   // physical pixels from the anchor
+        private readonly double _deadZone;        // physical pixels
+        private readonly double _unitsPerPixel;   // wheel units per physical pixel
+        private readonly double _maxUnitsPerSecond;
         private readonly bool _invert;
 
-        private double _offset;     // physical pixels, positive = below the anchor
-        private double _remainder;  // fractional wheel units carried between ticks
+        private double _travel;     // vertical distance from the press point, until the dead zone is left
+        private double _pending;    // wheel units from movement not yet sent
+        private double _remainder;  // fraction carried between wheel events
 
         public ScrollModel(GestureSettings settings, double dpiScale)
         {
             if (settings == null) throw new ArgumentNullException("settings");
             var s = settings.Clone().Normalize();
-            _scale = dpiScale > 0 && !double.IsNaN(dpiScale) ? dpiScale : 1.0;
-            _deadZone = s.DeadZone * _scale;
-            _gain = BaseGain * s.ScrollSpeedPercent / 100.0;
-            _maxSpeed = s.MaxScrollSpeed;
+            double scale = dpiScale > 0 && !double.IsNaN(dpiScale) ? dpiScale : 1.0;
+            _deadZone = s.DeadZone * scale;
+            _unitsPerPixel = BaseUnitsPerPixel * s.ScrollSpeedPercent / 100.0 / scale;
+            _maxUnitsPerSecond = s.MaxScrollSpeed * WheelDelta;
             _invert = s.InvertScroll;
-            // Distance (beyond the dead zone) at which the speed reaches the cap.
-            double logicalAtMax = Math.Pow(_maxSpeed / _gain, 1.0 / Exponent);
-            _maxDistance = _deadZone + logicalAtMax * _scale;
         }
-
-        /// <summary>Current offset from the anchor in physical pixels; positive is below.</summary>
-        public double Offset { get { return _offset; } }
-
-        /// <summary>Offset at which maximum speed is reached; the offset is clamped to this.</summary>
-        public double MaxDistance { get { return _maxDistance; } }
 
         public double DeadZonePixels { get { return _deadZone; } }
 
-        public bool InDeadZone { get { return Math.Abs(_offset) <= _deadZone; } }
+        /// <summary>Wheel units produced per physical pixel of vertical movement.</summary>
+        public double UnitsPerPixel { get { return _unitsPerPixel; } }
 
-        /// <summary>True once the pointer has left the dead zone at least once during this press.</summary>
+        /// <summary>
+        /// True once the pointer has moved further than the dead zone from where Forward was
+        /// pressed. From then on every movement scrolls; before it, the press is still a click.
+        /// </summary>
         public bool HasLeftDeadZone { get; private set; }
 
         /// <summary>Adds pointer movement (physical pixels, positive = down).</summary>
         public void AddMovement(double dy)
         {
-            if (double.IsNaN(dy) || double.IsInfinity(dy)) return;
-            _offset += dy;
-            if (_offset > _maxDistance) _offset = _maxDistance;
-            else if (_offset < -_maxDistance) _offset = -_maxDistance;
-            if (!InDeadZone) HasLeftDeadZone = true;
-        }
-
-        /// <summary>
-        /// Signed scroll velocity in wheel units per second. Positive scrolls up (content moves down),
-        /// matching the sign of WM_MOUSEWHEEL.
-        /// </summary>
-        public double Velocity
-        {
-            get
+            if (double.IsNaN(dy) || double.IsInfinity(dy) || dy == 0) return;
+            if (!HasLeftDeadZone)
             {
-                double d = Math.Abs(_offset) - _deadZone;
-                if (d <= 0) return 0;
-                double logical = d / _scale;
-                double notches = Math.Min(_maxSpeed, _gain * Math.Pow(logical, Exponent));
-                // Pointer below the anchor scrolls down, which is a negative wheel delta.
-                double sign = _offset > 0 ? -1 : 1;
-                if (_invert) sign = -sign;
-                return sign * notches * WheelDelta;
+                _travel += dy;
+                if (Math.Abs(_travel) <= _deadZone) return;
+                HasLeftDeadZone = true;
+                // Only the part beyond the dead zone scrolls, so scrolling starts without a jump.
+                dy = _travel - Math.Sign(_travel) * _deadZone;
             }
+            // Mouse down scrolls down, which is a negative wheel delta.
+            double units = dy * _unitsPerPixel;
+            _pending += _invert ? units : -units;
         }
 
         /// <summary>
-        /// Advances time and returns the whole wheel units to send now (|result| &lt; 120), carrying
-        /// the fraction to the next tick. Returns 0 inside the dead zone and drops any remainder,
-        /// so there is no momentum.
+        /// Returns the whole wheel units to send now (|result| &lt; 120) for the movement since
+        /// the last tick, carrying fractions. Movement beyond the speed cap is dropped rather than
+        /// queued, so the page never keeps moving after the mouse stops.
         /// </summary>
         public int Tick(double seconds)
         {
             if (double.IsNaN(seconds) || seconds <= 0) return 0;
             if (seconds > MaxTickSeconds) seconds = MaxTickSeconds;
 
-            double v = Velocity;
-            if (v == 0)
-            {
-                _remainder = 0;
-                return 0;
-            }
+            double budget = _maxUnitsPerSecond * seconds;
+            double take = Math.Max(-budget, Math.Min(budget, _pending));
+            _pending = 0;
+            if (take == 0) return 0;
 
-            // Direction reversed: discard what was carried for the old direction.
-            if (_remainder != 0 && Math.Sign(_remainder) != Math.Sign(v)) _remainder = 0;
+            // Direction reversed: discard the fraction carried for the old direction.
+            if (_remainder != 0 && Math.Sign(_remainder) != Math.Sign(take)) _remainder = 0;
 
-            _remainder += v * seconds;
+            _remainder += take;
             int delta = (int)Math.Truncate(_remainder);
             if (delta > MaxDeltaPerEvent) delta = MaxDeltaPerEvent;
             else if (delta < -MaxDeltaPerEvent) delta = -MaxDeltaPerEvent;
             _remainder -= delta;
-            // Never let a backlog build up.
-            if (_remainder > MaxDeltaPerEvent) _remainder = MaxDeltaPerEvent;
-            else if (_remainder < -MaxDeltaPerEvent) _remainder = -MaxDeltaPerEvent;
+            if (_remainder >= 1) _remainder = 0.999;
+            else if (_remainder <= -1) _remainder = -0.999;
             return delta;
         }
     }

@@ -95,7 +95,7 @@ namespace WinGestures.Core
             {
                 _scroll = new ScrollModel(settings, dpiScale);
                 State = GestureState.Scrolling;
-                Write("Forward down, anchor set, dead zone " + _scroll.DeadZonePixels.ToString("0") + " px");
+                Write("Forward down, dead zone " + _scroll.DeadZonePixels.ToString("0") + " px");
             }
         }
 
@@ -118,9 +118,9 @@ namespace WinGestures.Core
                     // The pointer stays held at the anchor until Back is released.
                     return;
                 case GestureState.Scrolling:
-                    bool wasIn = _scroll.InDeadZone;
+                    bool wasScrolling = _scroll.HasLeftDeadZone;
                     _scroll.AddMovement(dy);
-                    if (wasIn != _scroll.InDeadZone) Write(_scroll.InDeadZone ? "entered dead zone" : "left dead zone");
+                    if (!wasScrolling && _scroll.HasLeftDeadZone) Write("left dead zone: drag scrolling");
                     return;
             }
         }

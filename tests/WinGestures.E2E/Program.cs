@@ -89,17 +89,17 @@ namespace WinGestures.E2E
 
         private static void ForwardScroll()
         {
-            Console.WriteLine("== Hold Forward, move down, hold still -> pointer moves, continuous scroll down");
+            Console.WriteLine("== Hold Forward, move down, hold still -> pointer moves, page scrolls with it, then stops");
             var anchor = Center();
             Drain();
             Mouse(MOUSEEVENTF_XDOWN, 2);
             Thread.Sleep(100);
-            for (int i = 0; i < 8; i++) { Move(0, 15); Thread.Sleep(10); }
+            for (int i = 0; i < 20; i++) { Move(0, 6); Thread.Sleep(10); }
             double stillFrom = Clock.Elapsed.TotalSeconds;
             Thread.Sleep(2000);
             POINT p;
             GetCursorPos(out p);
-            Check(p.Y > anchor.Y + 50, "pointer moved freely while Forward was held (" + p.X + "," + p.Y + " from " + anchor.X + "," + anchor.Y + ")");
+            Check(p.Y > anchor.Y + 60, "pointer moved freely while Forward was held (" + p.X + "," + p.Y + " from " + anchor.X + "," + anchor.Y + ")");
             var during = Drain();
             Mouse(MOUSEEVENTF_XUP, 2);
             Thread.Sleep(300);
@@ -111,10 +111,10 @@ namespace WinGestures.E2E
             var deltas = wheels.Select(x => (int)(short)(x.Data >> 16)).ToList();
             Console.WriteLine("   wheel events: " + wheels.Count + ", total delta " + deltas.Sum() +
                 (deltas.Count > 0 ? ", min " + deltas.Min() + ", max " + deltas.Max() : ""));
-            Check(wheels.Count >= 10, "many small wheel events were sent");
+            Check(wheels.Count >= 5, "a stream of small wheel events followed the movement");
             Check(deltas.All(d => d < 0), "all wheel deltas scroll down");
             Check(deltas.All(d => Math.Abs(d) < 120), "every wheel delta is below one notch (120)");
-            Check(wheels.Any(x => x.Time > stillFrom + 1.5), "still scrolling 1.5 s after the mouse stopped moving");
+            Check(!wheels.Any(x => x.Time > stillFrom + 0.15), "scrolling stopped as soon as the mouse stopped (drag scrolling, no momentum)");
             Check(during.Any(x => !x.Keyboard && x.Message == WM_MOUSEMOVE && x.Extra == HeartbeatTag), "hook heartbeat was sent while holding");
             Check(!during.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Forward click during a scroll gesture");
             Check(!after.Any(x => !x.Keyboard && x.Message == WM_MOUSEWHEEL), "scrolling stopped after release");

@@ -19,19 +19,19 @@ namespace WinGestures.Core
         /// <summary>Whether gestures are active at all.</summary>
         public bool Enabled { get; set; } = true;
 
-        /// <summary>How quickly scroll speed grows with distance from the anchor, in percent of the default.</summary>
+        /// <summary>How far the page scrolls per pixel of mouse movement, in percent of the default.</summary>
         public int ScrollSpeedPercent { get; set; } = 100;
 
-        /// <summary>Speed cap, in wheel notches (120 units) per second.</summary>
+        /// <summary>Speed cap, in wheel notches (120 units) per second; faster movement is not passed on.</summary>
         public double MaxScrollSpeed { get; set; } = DefaultMaxScrollSpeed;
 
-        public const double DefaultMaxScrollSpeed = 15;
+        public const double DefaultMaxScrollSpeed = 30;
 
-        /// <summary>Default speed cap of settings files written by version 1 (no SettingsVersion key).</summary>
-        public const double Version1DefaultMaxScrollSpeed = 5;
+        /// <summary>Default speed caps of earlier versions (1.0.0: 5, 1.0.1 to 1.0.3: 15).</summary>
+        public const double Version1DefaultMaxScrollSpeed = 5, Version2DefaultMaxScrollSpeed = 15;
 
         /// <summary>Format version written to the settings file.</summary>
-        public const int CurrentSettingsVersion = 2;
+        public const int CurrentSettingsVersion = 3;
 
         /// <summary>Radius around the anchor, in logical pixels, where no scrolling happens.</summary>
         public int DeadZone { get; set; } = 10;
@@ -127,10 +127,12 @@ namespace WinGestures.Core
             s.CheckForUpdates = GetBool(values, "CheckForUpdates", s.CheckForUpdates);
             s.InstallUpdatesAutomatically = GetBool(values, "InstallUpdatesAutomatically", s.InstallUpdatesAutomatically);
 
-            // Version 1 saved every value on first run, so its old default speed cap would stick
-            // forever. A file still holding exactly that default gets the new default instead.
+            // Every value is saved on first run, so an old default speed cap would stick forever.
+            // A file still holding exactly its version's old default gets the new default instead.
             int version = GetInt(values, "SettingsVersion", 1);
-            if (version < 2 && s.MaxScrollSpeed == Version1DefaultMaxScrollSpeed) s.MaxScrollSpeed = DefaultMaxScrollSpeed;
+            if ((version < 2 && s.MaxScrollSpeed == Version1DefaultMaxScrollSpeed) ||
+                (version == 2 && s.MaxScrollSpeed == Version2DefaultMaxScrollSpeed))
+                s.MaxScrollSpeed = DefaultMaxScrollSpeed;
             return s.Normalize();
         }
 
