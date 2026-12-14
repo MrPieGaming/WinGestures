@@ -451,6 +451,7 @@ namespace WinGestures.App
             public RECT Rect;
             public SourceLayer Layer;
             public bool Opaque;
+            public bool PerMonitorAware;
         }
 
         /// <summary>
@@ -497,6 +498,7 @@ namespace WinGestures.App
                     Rect = r,
                     Layer = layer,
                     Opaque = !desktop && (ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == 0,
+                    PerMonitorAware = desktop || IsPerMonitorAware(h),
                 });
                 return true;
             }, IntPtr.Zero);
@@ -606,11 +608,8 @@ namespace WinGestures.App
                 if (DwmRegisterThumbnail(overlay, w.Handle, out handle) != 0 || handle == IntPtr.Zero) return null;
                 double sx = 1, sy = 1;
                 SIZE size;
-                if (DwmQueryThumbnailSourceSize(handle, out size) == 0 && size.cx > 0 && size.cy > 0)
-                {
-                    sx = (double)size.cx / w.Rect.Width;
-                    sy = (double)size.cy / w.Rect.Height;
-                }
+                if (!w.PerMonitorAware && DwmQueryThumbnailSourceSize(handle, out size) == 0)
+                    ThumbnailScale.For(false, w.Rect.Width, w.Rect.Height, size.cx, size.cy, out sx, out sy);
                 return new Thumb
                 {
                     _handle = handle,

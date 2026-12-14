@@ -35,7 +35,7 @@ A Windows tray app that gives a mouse's two thumb buttons Mac-style gestures (ma
 
 | Path | What |
 | --- | --- |
-| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `SlideTracker`/`SlideCurve` (desktop slide motion, measured macOS constants), `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` |
+| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `SlideTracker`/`SlideCurve` (desktop slide motion, measured macOS constants), `ThumbnailScale`, `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` |
 | `src/WinGestures/Native/` | Win32: `MouseHook`, `InputSender`, `NativeMethods`, `SlideNative` (DWM thumbnails, window enumeration), `VirtualDesktopApi` (undocumented Explorer interface + `TaskViewLauncher`) |
 | `src/WinGestures/App/` | `TrayApp` (menu, status line, balloons), `SettingsForm` (OK/Cancel/Apply with change tracking), `GestureService` (hook thread → queue → MTA worker thread), `SlideOverlay` (slide windows on their own STA thread, DwmFlush-paced), `Updater`, `SettingsStore`, `Logger`, `StartupManager`, `AppPaths`, `StartupOptions` |
 | `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (102 tests at 1.1.1) |
@@ -135,6 +135,7 @@ Linked sessions:
   - After release: a critically damped spring with τ = 0.127 s, started at the hand's speed and capped at the measured flick speed, which reproduces the measured macOS exponential for flicks. 1.2.0-beta.1 always started at full flick speed, which also felt too fast.
   - Commit: past 50%, or a flick of at least 0.5 desktops/s that has moved the Swipe distance.
   - The real switch is made under the overlay, without animation, at 55% of the slide (back at 45%), done by the worker.
+  - **DWM thumbnail quirk (measured on the owner's PC):** `rcSource` is in the window's own pixels from its `GetWindowRect` top-left, invisible borders included. `DwmQueryThumbnailSourceSize` is not a scale: it omits invisible borders, and for `Progman` spanning two 2560 px monitors it reports 2560×1440 for a 5120 px window. Scaling by it stretched the wallpaper 2× in 1.2.0-beta.2. Only non-per-monitor-aware windows get scaled (`ThumbnailScale`; that case is not verified on hardware). CI has one monitor and cannot show this.
 
   Known limits:
   - Chromium windows freeze on the hidden side (owner rejected the policy and flag workarounds).

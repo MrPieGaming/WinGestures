@@ -178,6 +178,26 @@ namespace WinGestures.Native
         [DllImport("dwmapi.dll")] public static extern int DwmUnregisterThumbnail(IntPtr thumbnail);
         [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr thumbnail, ref DWM_THUMBNAIL_PROPERTIES properties);
         [DllImport("dwmapi.dll")] public static extern int DwmQueryThumbnailSourceSize(IntPtr thumbnail, out SIZE size);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
+
+        /// <summary>DPI_AWARENESS_PER_MONITOR_AWARE: the window draws at its monitor's DPI.</summary>
+        public const int DPI_AWARENESS_PER_MONITOR_AWARE = 2;
+
+        /// <summary>True unless the window is known to be DPI unaware or system aware (and so scaled by Windows).</summary>
+        public static bool IsPerMonitorAware(IntPtr hwnd)
+        {
+            try
+            {
+                IntPtr context = GetWindowDpiAwarenessContext(hwnd);
+                if (context == IntPtr.Zero) return true;
+                return GetAwarenessFromDpiAwarenessContext(context) == DPI_AWARENESS_PER_MONITOR_AWARE;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return true; // Windows 10 before 1607
+            }
+        }
         [DllImport("dwmapi.dll")] public static extern int DwmFlush();
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmGetCompositionTimingInfo(IntPtr hwnd, ref DWM_TIMING_INFO info);
