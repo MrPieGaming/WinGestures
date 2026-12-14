@@ -253,7 +253,13 @@ namespace WinGestures.E2E
                     Bounds = bounds,
                     WindowState = maximized ? FormWindowState.Maximized : FormWindowState.Normal,
                 };
-                f.Shown += (s, e) => shown.Set();
+                f.Shown += (s, e) =>
+                {
+                    // Bring it above the runner's own windows without making it topmost.
+                    f.TopMost = true;
+                    f.TopMost = false;
+                    shown.Set();
+                };
                 lock (ColourWindows) ColourWindows.Add(f);
                 Application.Run(f);
             }) { IsBackground = true };
