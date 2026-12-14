@@ -43,8 +43,8 @@ namespace WinGestures.Core
     /// <summary>
     /// The decision the low-level hook callback makes for each event: swallow or pass, and what to
     /// queue for the worker. Deliberately tiny so the callback stays fast. Thread-safe: the hook
-    /// thread calls <see cref="Decide"/>, the worker calls <see cref="ReleasePointer"/> and
-    /// <see cref="Cancel"/>.
+    /// thread calls <see cref="Decide"/>; the worker calls <see cref="Cancel"/> and
+    /// <see cref="Reset"/>.
     /// </summary>
     public sealed class HookFilter
     {

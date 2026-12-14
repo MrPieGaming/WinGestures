@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security;
@@ -320,57 +321,42 @@ namespace WinGestures.Native
 
     /// <summary>
     /// Opens Task View without keys via the shell folder behind the taskbar button.
-    /// ShellExecute of that folder must run on an STA thread (MSDN): the gesture worker is MTA
-    /// for the desktop COM API, so a short-lived STA thread does the launch.
+    /// Starts explorer.exe with that folder as an argument (CreateProcess). Do not ShellExecute
+    /// the shell::: CLSID in this process: even on a short-lived STA thread it can return success
+    /// without opening Task View, and Direct mode would never fall back to Win+Tab. Handing the
+    /// CLSID to Explorer avoids in-process shell extensions and needs no STA on the MTA worker.
     /// </summary>
     internal static class TaskViewLauncher
     {
         public static bool TryOpen(out string problem)
         {
-            string threadProblem = null;
-            bool ok = false;
-            var done = new ManualResetEvent(false);
-            var thread = new Thread(() =>
+            try
             {
-                try
+                string explorer = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    TaskViewLaunch.ExplorerExeFileName);
+                var info = new ProcessStartInfo
                 {
-                    long code = NativeMethods.ShellExecute(
-                        IntPtr.Zero,
-                        "open",
-                        TaskViewLaunch.ShellFolder,
-                        null,
-                        null,
-                        NativeMethods.SW_SHOWNORMAL).ToInt64();
-                    if (code > 32)
+                    FileName = explorer,
+                    Arguments = TaskViewLaunch.ExplorerArguments,
+                    UseShellExecute = false,
+                };
+                using (Process process = Process.Start(info))
+                {
+                    if (process == null)
                     {
-                        ok = true;
-                        threadProblem = null;
-                    }
-                    else
-                    {
-                        threadProblem = "the Task View command failed (code " + code + ")";
+                        problem = "could not start Explorer for Task View";
+                        return false;
                     }
                 }
-                catch (Exception ex)
-                {
-                    threadProblem = ex.GetType().Name + ": " + ex.Message;
-                }
-                finally
-                {
-                    done.Set();
-                }
-            });
-            thread.Name = "WinGestures Task View";
-            thread.IsBackground = true;
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            if (!done.WaitOne(5000))
+                problem = null;
+                return true;
+            }
+            catch (Exception ex)
             {
-                problem = "opening Task View timed out";
+                problem = ex.GetType().Name + ": " + ex.Message;
                 return false;
             }
-            problem = threadProblem;
-            return ok;
         }
     }
 }
