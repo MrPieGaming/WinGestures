@@ -1,0 +1,33 @@
+# Temporary research experiment (docs/research/macos-space-swipe.md). Runs only on the research branch.
+name: Experiment slide
+
+on:
+  push:
+    branches: ['feature/slide-research']
+
+jobs:
+  experiment:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build experiment
+        run: dotnet build tests/ExperimentSlide/ExperimentSlide.csproj -c Release
+
+      - name: Run experiment
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'wgx-out'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $exe = Resolve-Path 'tests/ExperimentSlide/bin/Release/net48/ExperimentSlide.exe'
+          $p = Start-Process $exe -ArgumentList "`"$out`"" -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); "experiment timed out" }
+          "exit code: $($p.ExitCode)"
+          Get-Content (Join-Path $out 'log.txt')
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: experiment-slide
+          path: ${{ runner.temp }}/wgx-out
