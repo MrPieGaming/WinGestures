@@ -110,6 +110,7 @@ The README must stay accurate for an end user. It covers download, first run (th
 
 ## Working with the owner
 
+- **Never fix a bug by removing or replacing behaviour the owner asked for** (for example, swapping a direct path for a shortcut-key workaround). Fix it inside the requested behaviour, or ask the owner first.
 - Make reasonable decisions yourself and state them at the end. Ask (with a multiple-choice question) only when the decision is genuinely theirs: product feel, privacy, anything public or irreversible.
 - **Be honest about testing.** Nobody but the owner can test with the physical mouse, so never claim the gestures *feel* right or are verified on their hardware. Say exactly what was tested where (unit tests, CI E2E, read-only probe on their PC) and what wasn't.
 - Reports: say what's now true first, then what was tested, then what wasn't, then a short checklist for the owner to try, and the release link. Plain language, no internal jargon.
@@ -130,4 +131,5 @@ Linked sessions:
 ## Open threads (as of 1.1.1, 2026-12-14)
 
 - **macOS-style live desktop slide:** the research report is `docs/research/macos-space-swipe.md` on branch `claude/slide-research-0c55dc`. Its recommendation: a per-monitor overlay of live DWM thumbnails that follows the mouse 1:1, a real non-animated switch early under the overlay, and a spring on release. Waiting on the owner's answers to its 7 open questions before anything is built. The animated switch call (`SwitchDesktopWithAnimation`, slot 22) blocks the worker for about 0.45 s; fix that in whatever is built next.
+- **Direct-mode Task View stays (owner's decision).** The owner prefers the 1.1.1 direct swipe-up (`TaskViewLauncher`, no keys) and declined replacing it with Win+Tab. A rare case was reported where swipe up did nothing until Task View had been opened once from Parsec (Immersive Keyboard mode). The likely cause, still unconfirmed: Windows' foreground rules refuse to bring Task View to the front, yet `ShellExecute` still reports success, so nothing falls back. To confirm, check the debug log for `opened Task View directly` on a failed swipe. Any fix must keep the direct path, for example by checking that Task View actually opened before falling back to Win+Tab. Two earlier attempts were rejected and deleted at the owner's request: launching explorer.exe (too slow) and Win+Tab only (it dropped the direct path).
 - Leftover branches still on GitHub: `feature/desktop-api` (merged into 1.1.0), `feature/slide-research` (CI experiment), `claude/dot-tuning-6bf642` (merged), `claude/slide-research-0c55dc` (report). Delete them only with the owner's OK.
