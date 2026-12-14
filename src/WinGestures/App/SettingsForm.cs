@@ -15,6 +15,7 @@ namespace WinGestures.App
         private readonly CheckBox _invertScroll;
         private readonly CheckBox _invertDesktop;
         private readonly CheckBox _directSwitching;
+        private readonly CheckBox _slideDesktops;
         private readonly CheckBox _debugLog;
         private readonly CheckBox _checkUpdates;
         private readonly CheckBox _autoInstall;
@@ -63,6 +64,9 @@ namespace WinGestures.App
             _invertDesktop = AddCheck(table, "Invert desktop direction (swipe left goes to the desktop on the left)");
             _directSwitching = AddCheck(table, "Switch desktops and open Task View directly (experimental)");
             AddHint(table, "Works even while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab.");
+            _slideDesktops = AddCheck(table, "Slide desktops with the mouse, like macOS (beta)");
+            AddHint(table, "The desktops follow the mouse while you hold Back; let go to finish or cancel. Needs direct switching.");
+            _directSwitching.CheckedChanged += (s, e) => _slideDesktops.Enabled = _directSwitching.Checked;
 
             AddHeader(table, "Updates (version " + Updater.CurrentVersionText + ")");
             _checkUpdates = AddCheck(table, "Check for updates automatically (once a day, from GitHub)");
@@ -108,7 +112,7 @@ namespace WinGestures.App
                 number.ValueChanged += (s, e) => { number.Tag = number.Value; UpdateApplyButton(); };
                 number.TextChanged += (s, e) => UpdateApplyButton(); // while typing, before the value is committed
             }
-            foreach (var c in new[] { _invertScroll, _invertDesktop, _directSwitching, _debugLog, _checkUpdates, _autoInstall })
+            foreach (var c in new[] { _invertScroll, _invertDesktop, _directSwitching, _slideDesktops, _debugLog, _checkUpdates, _autoInstall })
                 c.CheckedChanged += (s, e) => UpdateApplyButton();
             UpdateApplyButton();
         }
@@ -155,6 +159,7 @@ namespace WinGestures.App
             s.InvertScroll = _invertScroll.Checked;
             s.InvertDesktopDirection = _invertDesktop.Checked;
             s.DirectSwitching = _directSwitching.Checked;
+            s.SlideDesktops = _slideDesktops.Checked;
             s.DebugLogging = _debugLog.Checked;
             s.CheckForUpdates = _checkUpdates.Checked;
             s.InstallUpdatesAutomatically = _autoInstall.Checked;
@@ -181,6 +186,8 @@ namespace WinGestures.App
             _invertScroll.Checked = s.InvertScroll;
             _invertDesktop.Checked = s.InvertDesktopDirection;
             _directSwitching.Checked = s.DirectSwitching;
+            _slideDesktops.Checked = s.SlideDesktops;
+            _slideDesktops.Enabled = s.DirectSwitching;
             _debugLog.Checked = s.DebugLogging;
             _checkUpdates.Checked = s.CheckForUpdates;
             _autoInstall.Checked = s.InstallUpdatesAutomatically;
@@ -198,6 +205,7 @@ namespace WinGestures.App
             s.InvertScroll = _invertScroll.Checked;
             s.InvertDesktopDirection = _invertDesktop.Checked;
             s.DirectSwitching = _directSwitching.Checked;
+            s.SlideDesktops = _slideDesktops.Checked;
             s.DebugLogging = _debugLog.Checked;
             s.CheckForUpdates = _checkUpdates.Checked;
             s.InstallUpdatesAutomatically = _autoInstall.Checked;

@@ -22,7 +22,7 @@ namespace WinGestures.App
         private const int ScrollTickMs = 8;
         private const int ActiveCheckMs = 100;
 
-        private enum EventKind { ButtonDown, ButtonUp, Move, HookCancel, CancelAll, CheckDirectSwitching }
+        private enum EventKind { ButtonDown, ButtonUp, Move, HookCancel, CancelAll, CheckDirectSwitching, SlideReconcile }
 
         private struct QueuedEvent
         {
@@ -53,6 +53,11 @@ namespace WinGestures.App
         private readonly VirtualDesktopApi _desktopApi = new VirtualDesktopApi();
         private volatile DirectSwitchStatus _directStatus = new DirectSwitchStatus(DirectSwitchMode.Fallback, "not checked yet");
 
+        // The macOS-style slide: the overlay draws, the worker makes the real switch.
+        private readonly SlideOverlay _overlay;
+        private SlideSession _slide;      // worker thread only
+        private double _gestureDpiScale = 1.0;
+
         /// <summary>
         /// Raised on the worker thread when the way desktops and Task View are sent changes.
         /// The flag is true the first time in this run that WinGestures falls back to the keys.
@@ -66,6 +71,7 @@ namespace WinGestures.App
             _settings = settings.Clone().Normalize();
             _engine.Log = Logger.Debug;
             _hook = new MouseHook(OnHook, Logger.Info);
+            _overlay = new SlideOverlay(() => Now, RequestSlideReconcile);
         }
 
         public bool IsHookInstalled { get { return _hook.IsInstalled; } }
@@ -83,6 +89,7 @@ namespace WinGestures.App
                 Priority = ThreadPriority.AboveNormal,
             };
             _worker.SetApartmentState(ApartmentState.MTA);
+            _overlay.Start();
             _worker.Start();
             RecheckDirectSwitching();
             if (_settings.Enabled) EnableHook();
@@ -141,7 +148,15 @@ namespace WinGestures.App
             _stopping = true;
             _signal.Set();
             if (_worker != null && !_worker.Join(3000)) Logger.Error("worker thread did not stop in time");
+            _overlay.Dispose();
             SetHighResTimer(false);
+        }
+
+        /// <summary>Called by the overlay thread when the real desktop should follow the slide.</summary>
+        private void RequestSlideReconcile()
+        {
+            _queue.Enqueue(new QueuedEvent { Kind = EventKind.SlideReconcile });
+            _signal.Set();
         }
 
         private void EnableHook()
@@ -261,6 +276,7 @@ namespace WinGestures.App
                 catch (Exception ex)
                 {
                     Logger.Error("worker error, cancelling gesture", ex);
+                    CancelSlide(true);
                     _engine.Cancel("error");
                     _filter.Cancel();
                     actions.Clear();
@@ -269,6 +285,7 @@ namespace WinGestures.App
 
             _engine.Cancel("stopping");
             _filter.Cancel();
+            _overlay.Abort();
             SetHighResTimer(false);
             _desktopApi.Dispose();
         }
@@ -282,7 +299,10 @@ namespace WinGestures.App
                 case EventKind.ButtonDown:
                     _pointerX = e.X;
                     _pointerY = e.Y;
-                    _engine.ButtonDown(e.Button, _settings, DpiScaleAt(e.X, e.Y), actions);
+                    _gestureDpiScale = DpiScaleAt(e.X, e.Y);
+                    var settings = _settings;
+                    bool slide = e.Button == GestureButton.Back && settings.SlideDesktops && _direct.UseDirectDesktops;
+                    _engine.ButtonDown(e.Button, settings, _gestureDpiScale, slide, actions);
                     _heartbeat.Start(Now, Interlocked.Read(ref _heartbeatsSeen));
                     break;
                 case EventKind.Move:
@@ -300,14 +320,19 @@ namespace WinGestures.App
                     _engine.ButtonUp(e.Button, actions);
                     break;
                 case EventKind.HookCancel:
+                    CancelSlide(false);
                     _engine.Cancel("another mouse button was pressed");
                     break;
                 case EventKind.CancelAll:
+                    CancelSlide(true);
                     _engine.Cancel(e.Reason ?? "cancelled");
                     _filter.Cancel();
                     break;
                 case EventKind.CheckDirectSwitching:
                     CheckDirectSwitching();
+                    break;
+                case EventKind.SlideReconcile:
+                    ReconcileSlide(_slide);
                     break;
             }
         }
@@ -379,8 +404,10 @@ namespace WinGestures.App
 
         private void Execute(List<GestureAction> actions)
         {
-            foreach (var a in actions)
+            // By index: starting a slide can add a fallback action to the list.
+            for (int i = 0; i < actions.Count; i++)
             {
+                var a = actions[i];
                 bool ok = true;
                 switch (a.Kind)
                 {
@@ -388,11 +415,111 @@ namespace WinGestures.App
                     case GestureActionKind.TaskView: ok = OpenTaskView(); break;
                     case GestureActionKind.DesktopLeft: ok = SwitchDesktop(false); break;
                     case GestureActionKind.DesktopRight: ok = SwitchDesktop(true); break;
+                    case GestureActionKind.SlideStart: StartSlide(a.Amount, actions); continue;
+                    case GestureActionKind.SlideMove:
+                        if (_slide != null) _slide.AddMovement(a.Amount, Now);
+                        continue;
+                    case GestureActionKind.SlideEnd: ReleaseSlide(); continue;
                 }
                 if (!ok) Logger.Info(a + " was blocked by Windows (an elevated window may have focus)");
                 else Logger.Debug("sent " + a);
             }
             actions.Clear();
+        }
+
+        // ---- The slide (worker thread). ----
+
+        private void StartSlide(double lockDx, List<GestureAction> actions)
+        {
+            FinishPreviousSlide();
+            var settings = _settings;
+            int direction = SlideTracker.DirectionFor(lockDx, settings.InvertDesktopDirection);
+            bool exists;
+            Guid target;
+            string problem;
+            if (!_desktopApi.TryGetNeighbour(direction > 0, out exists, out target, out problem))
+            {
+                Logger.Info("desktop slide unavailable, switching without it: " + problem);
+                _engine.SlideUnavailable(actions);
+                return;
+            }
+            double scale = _gestureDpiScale;
+            double swipe = settings.SwipeDistance * scale;
+            double travel = SlideCurve.TravelPerSwipeDistance * swipe;
+            double lockDistance = Math.Min(SlideCurve.LockDistance * scale, swipe);
+            // Progress starts at 0 where the direction was decided, so the overlay first shows
+            // exactly what is on screen; the commit point keeps the total at the Swipe distance.
+            var tracker = new SlideTracker(direction, travel, settings.InvertDesktopDirection, exists,
+                SlideTracker.CommitProgressFor(swipe, lockDistance, travel));
+            var session = new SlideSession(tracker, target);
+            if (!_overlay.Begin(session, out problem))
+            {
+                Logger.Info("desktop slide could not be shown, switching without it: " + problem);
+                _engine.SlideUnavailable(actions);
+                return;
+            }
+            _slide = session;
+        }
+
+        private void ReleaseSlide()
+        {
+            var s = _slide;
+            if (s == null) return;
+            double target = s.Release(Now, false);
+            Logger.Debug("slide released: " + (target >= 1 ? "switching" : "staying") + ", speed " + s.ReleaseVelocity.ToString("0.00") + " desktops/s");
+        }
+
+        /// <summary>
+        /// Cancels a slide in progress. <paramref name="now"/>: remove the overlay at once (lock,
+        /// sleep, exit); otherwise it slides back.
+        /// </summary>
+        private void CancelSlide(bool now)
+        {
+            var s = _slide;
+            if (s == null) return;
+            if (!s.IsReleased) s.Release(Now, true);
+            if (now)
+            {
+                _overlay.Abort();
+                _slide = null;
+            }
+        }
+
+        /// <summary>A new slide starts while the last one is still settling: finish that one at once.</summary>
+        private void FinishPreviousSlide()
+        {
+            var s = _slide;
+            if (s == null) return;
+            if (!s.Ended) _overlay.FinishNow();
+            ReconcileSlide(s);
+            _slide = null;
+        }
+
+        /// <summary>Makes the real desktop match where the slide wants it, without Windows' animation.</summary>
+        private void ReconcileSlide(SlideSession s)
+        {
+            if (s == null || s.SwitchFailed) return;
+            bool want = s.WantSwitched;
+            if (want == s.Switched) return;
+            bool right = (s.Direction > 0) == want; // forward to the target, or back from it
+            string problem;
+            var clock = Stopwatch.StartNew();
+            var result = _desktopApi.Switch(right, false, out problem);
+            if (result == DesktopSwitchResult.Switched)
+            {
+                s.Switched = want;
+                Logger.Debug("slide: " + (want ? "switched" : "switched back") + " under the overlay in " + clock.Elapsed.TotalMilliseconds.ToString("0") + " ms");
+                return;
+            }
+            s.SwitchFailed = true;
+            Logger.Info("desktop switch during the slide failed (" + (problem ?? result.ToString()) + "), using the shortcut keys");
+            _overlay.Abort();
+            if (result == DesktopSwitchResult.Failed)
+            {
+                _direct.DesktopSwitchFailed(problem);
+                PublishDirectStatus();
+            }
+            if (!InputSender.SwitchDesktop(right)) Logger.Info("the shortcut keys were blocked by Windows (an elevated window may have focus)");
         }
 
         private void CheckHeartbeat(double now)
@@ -405,6 +532,7 @@ namespace WinGestures.App
                     break;
                 case HeartbeatStatus.Lost:
                     Logger.Info("the mouse hook stopped receiving input during a gesture; cancelling and reinstalling it");
+                    CancelSlide(false);
                     _engine.Cancel("hook heartbeat lost");
                     _filter.Cancel();
                     lock (_hookGate)

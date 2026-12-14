@@ -152,12 +152,23 @@ namespace WinGestures.Native
         [HandleProcessCorruptedStateExceptions, SecurityCritical]
         public DesktopSwitchResult Switch(bool right, out string problem)
         {
+            return Switch(right, true, out problem);
+        }
+
+        /// <summary>
+        /// As <see cref="Switch(bool, out string)"/>; with <paramref name="animate"/> false, Windows'
+        /// own slide is skipped and the call returns in a few tens of milliseconds (used under
+        /// WinGestures' own slide).
+        /// </summary>
+        [HandleProcessCorruptedStateExceptions, SecurityCritical]
+        public DesktopSwitchResult Switch(bool right, bool animate, out string problem)
+        {
             for (int attempt = 0; attempt < 2; attempt++)
             {
                 if (!IsReady && !TryInitialize(out problem)) return DesktopSwitchResult.Failed;
                 try
                 {
-                    var result = SwitchOnce(right, out problem);
+                    var result = SwitchOnce(right, animate, out problem);
                     if (result != DesktopSwitchResult.Failed || attempt == 1) return result;
                 }
                 catch (Exception ex)
@@ -172,7 +183,56 @@ namespace WinGestures.Native
             return DesktopSwitchResult.Failed;
         }
 
-        private DesktopSwitchResult SwitchOnce(bool right, out string problem)
+        /// <summary>
+        /// Finds the desktop on the left or right without switching. Returns false when the
+        /// interface failed; otherwise <paramref name="exists"/> says whether there is one.
+        /// </summary>
+        [HandleProcessCorruptedStateExceptions, SecurityCritical]
+        public bool TryGetNeighbour(bool right, out bool exists, out Guid id, out string problem)
+        {
+            exists = false;
+            id = Guid.Empty;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!IsReady && !TryInitialize(out problem)) return false;
+                IntPtr current = IntPtr.Zero, target = IntPtr.Zero;
+                try
+                {
+                    int hr = Call<OutPtrFn>(_manager, SlotGetCurrentDesktop)(_manager, out current);
+                    if (hr == 0 && current != IntPtr.Zero)
+                    {
+                        hr = Call<AdjacentFn>(_manager, SlotGetAdjacentDesktop)(_manager, current, right ? DirectionRight : DirectionLeft, out target);
+                        if (hr == TYPE_E_OUTOFBOUNDS || hr == 0 && target == IntPtr.Zero)
+                        {
+                            problem = null;
+                            return true;
+                        }
+                        if (hr == 0 && TryGetId(target, out id))
+                        {
+                            exists = true;
+                            problem = null;
+                            return true;
+                        }
+                    }
+                    problem = "could not find the next desktop (0x" + hr.ToString("X8") + ")";
+                }
+                catch (Exception ex)
+                {
+                    problem = ex.GetType().Name + ": " + ex.Message;
+                }
+                finally
+                {
+                    if (current != IntPtr.Zero) Marshal.Release(current);
+                    if (target != IntPtr.Zero) Marshal.Release(target);
+                }
+                if (attempt == 1) return false;
+                Release(); // Explorer may have restarted: connect again once
+            }
+            problem = "unknown";
+            return false;
+        }
+
+        private DesktopSwitchResult SwitchOnce(bool right, bool animate, out string problem)
         {
             IntPtr current = IntPtr.Zero, target = IntPtr.Zero;
             try
@@ -201,7 +261,7 @@ namespace WinGestures.Native
                     return DesktopSwitchResult.Failed;
                 }
                 hr = -1;
-                if (_animatedSwitchSlot > 0)
+                if (animate && _animatedSwitchSlot > 0)
                 {
                     // Returns when the slide animation (about a quarter of a second) is done.
                     hr = Call<SwitchFn>(_manager, _animatedSwitchSlot)(_manager, target);

@@ -2,10 +2,13 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace WinGestures.E2E
@@ -131,13 +134,18 @@ namespace WinGestures.E2E
 
             // A second desktop to swipe to: Win+Ctrl+D adds one on the right (and goes there),
             // Win+Ctrl+Left comes back. These are this program's own keys, not WinGestures'.
+            // Each desktop gets a coloured window, so a screenshot of the slide shows both.
+            ShowColourWindow("WGE2E orange", Color.FromArgb(255, 140, 0), new Rectangle(100, 100, 500, 300), false);
             KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, VK_D);
             Thread.Sleep(1500);
+            ShowColourWindow("WGE2E blue", Color.FromArgb(0, 90, 255), new Rectangle(0, 0, 800, 600), true);
             KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, (ushort)VK_LEFT);
             Thread.Sleep(1500);
             int start = DesktopIndex();
             Console.WriteLine("   desktops: " + DesktopCount() + ", current #" + start);
             Check(start == 0 && DesktopCount() >= 2, "a second desktop exists to the right of the current one");
+
+            if (_direct) ShortSlide(start);
 
             Console.WriteLine("== Hold Back, swipe left -> the desktop on the right (natural direction)");
             Swipe(-20, 0);
@@ -147,6 +155,7 @@ namespace WinGestures.E2E
             Check(WaitForDesktop(start + 1), "Windows is on the desktop to the right (#" + DesktopIndex() + ")");
             Check(!e.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Back click after a swipe");
             Thread.Sleep(800);
+            if (_direct) Check(WaitForNoOverlay(), "the slide overlay is gone after the slide");
 
             Console.WriteLine("== Hold Back, swipe right -> back to the desktop on the left");
             Swipe(20, 0);
@@ -162,6 +171,115 @@ namespace WinGestures.E2E
             if (_direct) CheckNoKeys(e, "no shortcut keys were sent");
             Check(WaitForDesktop(start), "still on the first desktop");
             Thread.Sleep(800);
+        }
+
+        /// <summary>
+        /// Holds Back and moves a little: the slide overlay must be on screen showing the current
+        /// desktop's window moved left and the next desktop's window coming in from the right.
+        /// Releasing short of the swipe distance slides back without switching.
+        /// </summary>
+        private static void ShortSlide(int start)
+        {
+            Console.WriteLine("== Hold Back, move a little left -> the desktops slide; let go -> back where it was");
+            var anchor = Center();
+            Drain();
+            Mouse(MOUSEEVENTF_XDOWN, 1);
+            Thread.Sleep(60);
+            for (int i = 0; i < 5; i++) { Move(-8, 0); Thread.Sleep(15); }
+            Thread.Sleep(400);
+            Check(OverlayVisible(), "the slide overlay is on screen while Back is held");
+            CheckSlideScreenshot();
+            for (int i = 0; i < 5; i++) { Move(8, 0); Thread.Sleep(15); }
+            Thread.Sleep(150);
+            Mouse(MOUSEEVENTF_XUP, 1);
+            Thread.Sleep(300);
+            var e = Drain();
+            CheckNoKeys(e, "no shortcut keys were sent");
+            Check(!e.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Back click after a slide");
+            Check(WaitForNoOverlay(), "the slide overlay is gone after it slid back");
+            Check(DesktopIndex() == start, "still on the first desktop (#" + DesktopIndex() + ")");
+            POINT p;
+            GetCursorPos(out p);
+            Check(p.X == anchor.X && p.Y == anchor.Y, "pointer stayed at the anchor (" + p.X + "," + p.Y + ")");
+            Thread.Sleep(500);
+        }
+
+        private static readonly Color Orange = Color.FromArgb(255, 140, 0), Blue = Color.FromArgb(0, 90, 255);
+
+        private static void CheckSlideScreenshot()
+        {
+            int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+            using (var shot = new Bitmap(w, h))
+            {
+                using (var g = Graphics.FromImage(shot)) g.CopyFromScreen(0, 0, 0, 0, shot.Size);
+                try
+                {
+                    string dir = Path.Combine(Environment.CurrentDirectory, "e2e-screenshots");
+                    Directory.CreateDirectory(dir);
+                    string file = Path.Combine(dir, "slide-" + (_direct ? "direct" : "keys") + "-" + DateTime.Now.ToString("HHmmss") + ".png");
+                    shot.Save(file, ImageFormat.Png);
+                    Console.WriteLine("   screenshot: " + file);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("   (could not save the screenshot: " + ex.Message + ")");
+                }
+                // The orange window (x 100-600) has moved left, the blue window on the next desktop
+                // (maximized) shows at the right edge.
+                Check(Near(shot.GetPixel(60, 250), Orange), "the current desktop's window slid left (orange at x=60: " + shot.GetPixel(60, 250) + ")");
+                Check(!Near(shot.GetPixel(570, 250), Orange), "...and is no longer where it was (x=570: " + shot.GetPixel(570, 250) + ")");
+                Check(Near(shot.GetPixel(w - 12, h / 3), Blue), "the next desktop's window slides in from the right (blue at the right edge: " + shot.GetPixel(w - 12, h / 3) + ")");
+            }
+        }
+
+        private static bool Near(Color a, Color b)
+        {
+            return Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) < 60;
+        }
+
+        private static readonly List<Form> ColourWindows = new List<Form>();
+
+        /// <summary>Shows a plain coloured window on the current desktop, on its own UI thread.</summary>
+        private static void ShowColourWindow(string title, Color colour, Rectangle bounds, bool maximized)
+        {
+            var shown = new ManualResetEvent(false);
+            var t = new Thread(() =>
+            {
+                var f = new Form
+                {
+                    Text = title,
+                    BackColor = colour,
+                    StartPosition = FormStartPosition.Manual,
+                    Bounds = bounds,
+                    WindowState = maximized ? FormWindowState.Maximized : FormWindowState.Normal,
+                };
+                f.Shown += (s, e) => shown.Set();
+                lock (ColourWindows) ColourWindows.Add(f);
+                Application.Run(f);
+            }) { IsBackground = true };
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+            shown.WaitOne(5000);
+            Thread.Sleep(500);
+        }
+
+        private static bool OverlayVisible()
+        {
+            IntPtr h = IntPtr.Zero;
+            while ((h = FindWindowEx(IntPtr.Zero, h, null, "WinGestures slide")) != IntPtr.Zero)
+                if (IsWindowVisible(h)) return true;
+            return false;
+        }
+
+        private static bool WaitForNoOverlay()
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 3000)
+            {
+                if (!OverlayVisible()) return true;
+                Thread.Sleep(50);
+            }
+            return false;
         }
 
         private static void SwipeUp()
@@ -476,6 +594,8 @@ namespace WinGestures.E2E
         [DllImport("user32.dll")] private static extern int GetSystemMetrics(int i);
         [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     }

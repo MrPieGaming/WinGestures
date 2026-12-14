@@ -35,9 +35,9 @@ A Windows tray app that gives a mouse's two thumb buttons Mac-style gestures (ma
 
 | Path | What |
 | --- | --- |
-| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` |
-| `src/WinGestures/Native/` | Win32: `MouseHook`, `InputSender`, `NativeMethods`, `VirtualDesktopApi` (undocumented Explorer interface + `TaskViewLauncher`) |
-| `src/WinGestures/App/` | `TrayApp` (menu, status line, balloons), `SettingsForm` (OK/Cancel/Apply with change tracking), `GestureService` (hook thread → queue → MTA worker thread), `Updater`, `SettingsStore`, `Logger`, `StartupManager`, `AppPaths`, `StartupOptions` |
+| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `SlideTracker`/`SlideCurve` (desktop slide motion, measured macOS constants), `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` |
+| `src/WinGestures/Native/` | Win32: `MouseHook`, `InputSender`, `NativeMethods`, `SlideNative` (DWM thumbnails, window enumeration), `VirtualDesktopApi` (undocumented Explorer interface + `TaskViewLauncher`) |
+| `src/WinGestures/App/` | `TrayApp` (menu, status line, balloons), `SettingsForm` (OK/Cancel/Apply with change tracking), `GestureService` (hook thread → queue → MTA worker thread), `SlideOverlay` (slide windows on their own STA thread, DwmFlush-paced), `Updater`, `SettingsStore`, `Logger`, `StartupManager`, `AppPaths`, `StartupOptions` |
 | `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (102 tests at 1.1.1) |
 | `tests/WinGestures.E2E/` | End-to-end test that drives the real exe with synthetic input. **CI only** (it switches desktops and presses keys) |
 | `tools/make-icon.ps1` | Generates `Resources/WinGestures.ico` |
@@ -130,6 +130,18 @@ Linked sessions:
 
 ## Open threads (as of 1.1.1, 2026-12-14)
 
-- **macOS-style live desktop slide:** the research report is `docs/research/macos-space-swipe.md` on branch `claude/slide-research-0c55dc`. Its recommendation: a per-monitor overlay of live DWM thumbnails that follows the mouse 1:1, a real non-animated switch early under the overlay, and a spring on release. Waiting on the owner's answers to its 7 open questions before anything is built. The animated switch call (`SwitchDesktopWithAnimation`, slot 22) blocks the worker for about 0.45 s; fix that in whatever is built next.
+- **macOS-style desktop slide:** built on `feature/macos-slide` behind the `SlideDesktops` setting (on by default there), not released yet. Research: `docs/research/macos-space-swipe.md` on branch `claude/slide-research-0c55dc` (section 9.4 has the measured macOS timing). How it works:
+  - A per-monitor overlay of live DWM thumbnails follows the mouse 1:1.
+  - After release it settles exponentially with τ = 0.127 s, measured on the owner's MacBook.
+  - The real switch is made under the overlay, without animation, at 55% of the slide (back at 45%), done by the worker.
+
+  Known limits:
+  - Chromium windows freeze on the hidden side (owner rejected the policy and flag workarounds).
+  - No window shadows.
+  - Every desktop shows the current wallpaper (Progman thumbnail).
+  - Windows pinned to all desktops slide out with the current desktop.
+  - The Windows "animations off" setting is not honoured yet.
+
+  CI E2E checks the overlay and a mid-slide screenshot (artifact `e2e-screenshots`). Feel and constants (travel 3× Swipe distance, gap 5.7%, flick 2 desktops/s) still need the owner's tuning. The one-shot path still uses `SwitchDesktopWithAnimation` (slot 22), which blocks the worker for about 0.45 s.
 - **Direct-mode Task View stays (owner's decision).** The owner prefers the 1.1.1 direct swipe-up (`TaskViewLauncher`, no keys) and declined replacing it with Win+Tab. A rare case was reported where swipe up did nothing until Task View had been opened once from Parsec (Immersive Keyboard mode). The likely cause, still unconfirmed: Windows' foreground rules refuse to bring Task View to the front, yet `ShellExecute` still reports success, so nothing falls back. To confirm, check the debug log for `opened Task View directly` on a failed swipe. Any fix must keep the direct path, for example by checking that Task View actually opened before falling back to Win+Tab. Two earlier attempts were rejected and deleted at the owner's request: launching explorer.exe (too slow) and Win+Tab only (it dropped the direct path).
 - Leftover branches still on GitHub: `feature/desktop-api` (merged into 1.1.0), `feature/slide-research` (CI experiment), `claude/dot-tuning-6bf642` (merged), `claude/slide-research-0c55dc` (report). Delete them only with the owner's OK.

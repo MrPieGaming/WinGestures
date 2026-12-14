@@ -5,6 +5,7 @@ Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works wit
 - **Hold Back (lower thumb button) and swipe**
   - **up**: Task View
   - **left / right**: switch virtual desktop. By default swiping **left** goes to the desktop on the **right**, like macOS natural swiping.
+  - *Test builds:* the desktops slide with the mouse, like a trackpad swipe on macOS, and you let go to finish or cancel (see [Desktop slide](#desktop-slide-test-builds)).
   - Both go straight to Windows rather than as shortcut keys, so they work even while an app captures the keyboard, such as Parsec with *Immersive keyboard mode* or Remote Desktop (see [Direct desktop switching](#direct-desktop-switching)).
   - **down**: nothing
   - One action per press. The pointer stays where it is until you let go.
@@ -67,6 +68,7 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
 | Invert desktop direction | off | | Off = natural (swipe left → desktop on the right). On: swipe left → desktop on the left. |
 | Switch desktops and open Task View directly | on | | *Experimental.* On: asks Windows directly, so it works while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab. |
+| Slide desktops with the mouse, like macOS | on | | *Test builds only.* On: the desktops follow the mouse while you hold Back (see [Desktop slide](#desktop-slide-test-builds)). Off: one switch with Windows' own animation once you've moved the swipe distance. Needs direct switching. |
 | Check for updates automatically | on | | Checks GitHub one minute after start, then once a day. |
 | Install updates automatically | on | | Installs a newer version by itself. Off: you get a notification and install with one click. |
 | Debug logging | off | | Writes button and gesture events to the log. Never logs keyboard input. |
@@ -105,6 +107,19 @@ Shortcut keys such as Win+Ctrl+Arrow and Win+Tab go to whichever app has the key
 Microsoft doesn't document the desktop interface and changes it between Windows versions. WinGestures recognises Windows 10, Windows 11 22H2/23H2 and Windows 11 24H2 or later, checks it against Windows' own record at start-up, and confirms every switch. If any of that fails (an unknown Windows build, or Explorer misbehaving), it **falls back to the shortcut keys**, shows a notification once, and the tray menu line turns grey (hover over it for the reason). Everything still works then, just not while another app captures the keyboard. WinGestures tries again after sleep or unlocking, or when you turn the setting off and on.
 
 Scrolling and Back/Forward clicks are unaffected: like your real scroll wheel and buttons, they go to the window under the pointer, so over a Parsec window they reach the remote PC.
+
+## Desktop slide (test builds)
+
+*In test builds only, and may change or be dropped.* With **Slide desktops with the mouse** on, a sideways swipe with Back held works like a trackpad swipe between Spaces on macOS:
+
+- **While you hold Back**, the current desktop and the next one slide with the mouse, one to one, with a dark gap between them. Moving about three times the **Swipe distance** moves one whole desktop. You can stop, hold, or move back.
+- **Let go** past the swipe distance, or with a quick flick, and it glides to the next desktop. Let go before that and it glides back. The glide is measured from a recording of macOS: the distance left shrinks smoothly, with no bounce, and it looks finished after about 0.6 s.
+- **Where there is no desktop**, it stretches a little and springs back.
+- **Up** still opens Task View, and a plain press is still a Back click.
+
+Apps on both desktops keep playing during the slide, including videos, games and live wallpapers such as Wallpaper Engine. The slide shows them through live window previews from Windows. Windows really switches desktops halfway through the slide, so focus moves to the new desktop at that point. Chrome, Edge and apps built on them (Discord, VS Code, Spotify) pause drawing while their desktop isn't shown, so they look frozen on the smaller part of the screen until the switch. Window shadows don't show during the slide, and every desktop shows the current desktop's wallpaper.
+
+If the slide can't be shown (direct switching unavailable, for example), the swipe switches desktops as before.
 
 ## Troubleshooting
 
@@ -154,6 +169,7 @@ Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%
 - Everything WinGestures injects is tagged, and the hook ignores its own input.
 - While a gesture is held, WinGestures sends itself a tagged 1-pixel "heartbeat" move twice a second, which its hook swallows. If the hook stops seeing heartbeats (lock screen, hook removed by Windows), the gesture is cancelled and the hook is reinstalled, so scrolling can never run away.
 - The hook is reinstalled after resume from sleep and after unlocking. Key combinations are sent as one atomic press-and-release batch, so no modifier key can stay down.
+- The desktop slide (test builds) is a click-through, topmost window per monitor, just below the taskbar, showing live DWM thumbnails of each visible window of the current and the next desktop. They are moved every frame, timed by the clock rather than by frame count, so the speed is the same at any refresh rate. The real switch happens under it, without Windows' animation, when the slide passes halfway.
 - Desktop switches go through Explorer's `IVirtualDesktopManagerInternal` (called through its vtable, only for interface IDs whose layout is known, and verified against the registry's record of the current desktop); Task View through `shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}`. Failures fall back to the shortcut keys.
 - Per-monitor DPI aware (v2): positions are physical pixels and distances are scaled by the DPI of the monitor where the gesture starts.
 

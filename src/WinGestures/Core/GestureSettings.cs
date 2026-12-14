@@ -43,6 +43,13 @@ namespace WinGestures.Core
         /// </summary>
         public bool DirectSwitching { get; set; } = true;
 
+        /// <summary>
+        /// Slide the desktops with the mouse while Back is held, like macOS, instead of switching
+        /// once at the swipe distance. Needs <see cref="DirectSwitching"/>; otherwise the one-shot
+        /// switch is used.
+        /// </summary>
+        public bool SlideDesktops { get; set; } = true;
+
         /// <summary>Distance, in logical pixels, the mouse has to travel while Back is held to trigger a swipe.</summary>
         public int SwipeDistance { get; set; } = 60;
 
@@ -87,6 +94,7 @@ namespace WinGestures.Core
             sb.AppendLine("InvertScroll=" + InvertScroll.ToString(c).ToLowerInvariant());
             sb.AppendLine("InvertDesktopDirection=" + InvertDesktopDirection.ToString(c).ToLowerInvariant());
             sb.AppendLine("DirectSwitching=" + DirectSwitching.ToString(c).ToLowerInvariant());
+            sb.AppendLine("SlideDesktops=" + SlideDesktops.ToString(c).ToLowerInvariant());
             sb.AppendLine("SwipeDistance=" + SwipeDistance.ToString(c));
             sb.AppendLine("DebugLogging=" + DebugLogging.ToString(c).ToLowerInvariant());
             sb.AppendLine("CheckForUpdates=" + CheckForUpdates.ToString(c).ToLowerInvariant());
@@ -118,6 +126,7 @@ namespace WinGestures.Core
             s.InvertScroll = GetBool(values, "InvertScroll", s.InvertScroll);
             s.InvertDesktopDirection = GetBool(values, "InvertDesktopDirection", s.InvertDesktopDirection);
             s.DirectSwitching = GetBool(values, "DirectSwitching", s.DirectSwitching);
+            s.SlideDesktops = GetBool(values, "SlideDesktops", s.SlideDesktops);
             s.SwipeDistance = GetInt(values, "SwipeDistance", s.SwipeDistance);
             s.DebugLogging = GetBool(values, "DebugLogging", s.DebugLogging);
             s.CheckForUpdates = GetBool(values, "CheckForUpdates", s.CheckForUpdates);
