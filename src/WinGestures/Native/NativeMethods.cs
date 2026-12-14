@@ -164,11 +164,6 @@ namespace WinGestures.Native
         [DllImport("winmm.dll")]
         public static extern uint timeEndPeriod(uint uPeriod);
 
-        public const int SW_SHOWNORMAL = 1;
-
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        public static extern IntPtr ShellExecute(IntPtr hwnd, string operation, string file, string parameters, string directory, int showCmd);
-
         [DllImport("user32.dll")]
         public static extern short GetAsyncKeyState(int vKey);
     }

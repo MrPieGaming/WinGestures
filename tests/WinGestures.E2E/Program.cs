@@ -171,8 +171,10 @@ namespace WinGestures.E2E
             var e = Drain();
             if (_direct) CheckNoKeys(e, "no shortcut keys were sent (opened directly)");
             else CheckChord(e, VK_TAB, "Win+Tab");
-            string fg = WaitForExplorerForeground();
-            Check(fg != null, "Task View opened (Explorer took the foreground: " + (fg ?? "no") + ")");
+            // Require MultitaskingViewFrame specifically: any Explorer window (desktop, etc.)
+            // would be a false pass and miss a Direct-mode Task View failure.
+            string fg = WaitForTaskViewForeground();
+            Check(fg != null, "Task View opened (foreground class: " + (fg ?? "no") + ")");
             Thread.Sleep(800);
             Key(VK_ESCAPE); // close Task View
             Thread.Sleep(800);
@@ -256,24 +258,19 @@ namespace WinGestures.E2E
             return false;
         }
 
-        /// <summary>Waits for a window of Explorer to take the foreground; returns its class name.</summary>
-        private static string WaitForExplorerForeground()
+        /// <summary>Waits for Task View's host window; returns its class name, or null.</summary>
+        private static string WaitForTaskViewForeground()
         {
             for (int i = 0; i < 40; i++)
             {
                 IntPtr h = GetForegroundWindow();
-                uint pid;
-                GetWindowThreadProcessId(h, out pid);
-                try
+                if (h != IntPtr.Zero)
                 {
-                    if (h != IntPtr.Zero && Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var sb = new System.Text.StringBuilder(256);
-                        GetClassName(h, sb, 256);
-                        return sb.ToString();
-                    }
+                    var sb = new System.Text.StringBuilder(256);
+                    GetClassName(h, sb, 256);
+                    string name = sb.ToString();
+                    if (name.Equals("MultitaskingViewFrame", StringComparison.Ordinal)) return name;
                 }
-                catch (ArgumentException) { }
                 Thread.Sleep(50);
             }
             return null;
@@ -460,7 +457,6 @@ namespace WinGestures.E2E
         [DllImport("user32.dll")] private static extern int GetSystemMetrics(int i);
         [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     }
 }

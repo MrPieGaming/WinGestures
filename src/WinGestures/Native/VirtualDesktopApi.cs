@@ -1,10 +1,12 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using Microsoft.Win32;
+using WinGestures.Core;
 
 namespace WinGestures.Native
 {
@@ -317,23 +319,37 @@ namespace WinGestures.Native
         }
     }
 
-    /// <summary>Opens Task View without keys, through the shell command behind the taskbar button.</summary>
+    /// <summary>
+    /// Opens Task View without keys, through Explorer and the shell folder behind the taskbar button.
+    /// Must not ShellExecute that folder on the MTA gesture worker: shell extensions need STA, and
+    /// ShellExecute can return success without opening Task View. CreateProcess of explorer.exe
+    /// hands the CLSID to Explorer instead.
+    /// </summary>
     internal static class TaskViewLauncher
     {
-        private const string TaskViewCommand = "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}";
-
         public static bool TryOpen(out string problem)
         {
             try
             {
-                long code = NativeMethods.ShellExecute(IntPtr.Zero, null, TaskViewCommand, null, null, NativeMethods.SW_SHOWNORMAL).ToInt64();
-                if (code > 32)
+                string explorer = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    "explorer.exe");
+                var info = new ProcessStartInfo
                 {
-                    problem = null;
-                    return true;
+                    FileName = explorer,
+                    Arguments = TaskViewLaunch.ExplorerArguments,
+                    UseShellExecute = false,
+                };
+                using (Process process = Process.Start(info))
+                {
+                    if (process == null)
+                    {
+                        problem = "could not start Explorer for Task View";
+                        return false;
+                    }
                 }
-                problem = "the Task View command failed (code " + code + ")";
-                return false;
+                problem = null;
+                return true;
             }
             catch (Exception ex)
             {
