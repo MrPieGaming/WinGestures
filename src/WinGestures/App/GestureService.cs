@@ -22,7 +22,7 @@ namespace WinGestures.App
         private const int ScrollTickMs = 8;
         private const int ActiveCheckMs = 100;
 
-        private enum EventKind { ButtonDown, ButtonUp, Move, HookCancel, CancelAll }
+        private enum EventKind { ButtonDown, ButtonUp, Move, HookCancel, CancelAll, CheckDirectSwitching }
 
         private struct QueuedEvent
         {
@@ -48,6 +48,19 @@ namespace WinGestures.App
         private bool _highResTimer;
         private int _pointerX, _pointerY; // where the pointer really is during a gesture
 
+        // Direct desktop switching and Task View (worker thread only, apart from the status).
+        private readonly DirectSwitchPolicy _direct = new DirectSwitchPolicy();
+        private readonly VirtualDesktopApi _desktopApi = new VirtualDesktopApi();
+        private volatile DirectSwitchStatus _directStatus = new DirectSwitchStatus(DirectSwitchMode.Fallback, "not checked yet");
+
+        /// <summary>
+        /// Raised on the worker thread when the way desktops and Task View are sent changes.
+        /// The flag is true the first time in this run that WinGestures falls back to the keys.
+        /// </summary>
+        public event Action<DirectSwitchStatus, bool> DirectSwitchingChanged;
+
+        public DirectSwitchStatus DirectSwitching { get { return _directStatus; } }
+
         public GestureService(GestureSettings settings)
         {
             _settings = settings.Clone().Normalize();
@@ -69,14 +82,18 @@ namespace WinGestures.App
                 IsBackground = true,
                 Priority = ThreadPriority.AboveNormal,
             };
+            _worker.SetApartmentState(ApartmentState.MTA);
             _worker.Start();
+            RecheckDirectSwitching();
             if (_settings.Enabled) EnableHook();
         }
 
         public void UpdateSettings(GestureSettings settings)
         {
             var s = settings.Clone().Normalize();
+            bool directChanged = s.DirectSwitching != _settings.DirectSwitching;
             _settings = s; // read by the worker at the start of each gesture
+            if (directChanged) RecheckDirectSwitching();
             if (s.Enabled) EnableHook();
             else DisableHook("disabled");
         }
@@ -89,10 +106,18 @@ namespace WinGestures.App
             _signal.Set();
         }
 
+        /// <summary>Checks again whether desktops and Task View can go straight to Windows.</summary>
+        public void RecheckDirectSwitching()
+        {
+            _queue.Enqueue(new QueuedEvent { Kind = EventKind.CheckDirectSwitching });
+            _signal.Set();
+        }
+
         /// <summary>Cancels any gesture and installs the hook again (resume, unlock).</summary>
         public void Refresh(string reason)
         {
             CancelAll(reason);
+            RecheckDirectSwitching(); // Explorer may have restarted
             if (!_settings.Enabled) return;
             lock (_hookGate)
             {
@@ -245,6 +270,7 @@ namespace WinGestures.App
             _engine.Cancel("stopping");
             _filter.Cancel();
             SetHighResTimer(false);
+            _desktopApi.Dispose();
         }
 
         private double Now { get { return _clock.Elapsed.TotalSeconds; } }
@@ -280,7 +306,75 @@ namespace WinGestures.App
                     _engine.Cancel(e.Reason ?? "cancelled");
                     _filter.Cancel();
                     break;
+                case EventKind.CheckDirectSwitching:
+                    CheckDirectSwitching();
+                    break;
             }
+        }
+
+        private void CheckDirectSwitching()
+        {
+            _direct.Enabled = _settings.DirectSwitching;
+            if (_direct.Enabled)
+            {
+                string problem;
+                bool ok = _desktopApi.TryInitialize(out problem);
+                _direct.DesktopsChecked(ok, problem);
+                _direct.TaskViewChecked(true, null); // nothing to check in advance; a failed launch falls back
+                if (ok) Logger.Info("direct desktop switching available (" + _desktopApi.Version + (_desktopApi.IsAnimated ? ", animated" : ", without animation") + ")");
+                else Logger.Info("direct desktop switching unavailable, using shortcut keys: " + problem);
+            }
+            else
+            {
+                Logger.Info("direct desktop switching off in Settings, using shortcut keys");
+            }
+            PublishDirectStatus(true);
+        }
+
+        private void PublishDirectStatus(bool always = false)
+        {
+            var status = _direct.Status;
+            bool notify = _direct.TakeFallbackNotification();
+            bool changed = !status.Equals(_directStatus);
+            _directStatus = status;
+            if (changed) Logger.Info("desktop switching and Task View: " + status);
+            var handler = DirectSwitchingChanged;
+            if ((always || changed || notify) && handler != null) handler(status, notify);
+        }
+
+        private bool SwitchDesktop(bool right)
+        {
+            if (_direct.UseDirectDesktops)
+            {
+                string problem;
+                var result = _desktopApi.Switch(right, out problem);
+                if (result != DesktopSwitchResult.Failed)
+                {
+                    Logger.Debug("direct desktop switch: " + result);
+                    return true;
+                }
+                Logger.Info("direct desktop switch failed, falling back to shortcut keys: " + problem);
+                _direct.DesktopSwitchFailed(problem);
+                PublishDirectStatus();
+            }
+            return InputSender.SwitchDesktop(right);
+        }
+
+        private bool OpenTaskView()
+        {
+            if (_direct.UseDirectTaskView)
+            {
+                string problem;
+                if (TaskViewLauncher.TryOpen(out problem))
+                {
+                    Logger.Debug("opened Task View directly");
+                    return true;
+                }
+                Logger.Info("opening Task View directly failed, falling back to Win+Tab: " + problem);
+                _direct.TaskViewFailed(problem);
+                PublishDirectStatus();
+            }
+            return InputSender.TaskView();
         }
 
         private void Execute(List<GestureAction> actions)
@@ -291,9 +385,9 @@ namespace WinGestures.App
                 switch (a.Kind)
                 {
                     case GestureActionKind.Click: ok = InputSender.Click(a.Button); break;
-                    case GestureActionKind.TaskView: ok = InputSender.TaskView(); break;
-                    case GestureActionKind.DesktopLeft: ok = InputSender.SwitchDesktop(false); break;
-                    case GestureActionKind.DesktopRight: ok = InputSender.SwitchDesktop(true); break;
+                    case GestureActionKind.TaskView: ok = OpenTaskView(); break;
+                    case GestureActionKind.DesktopLeft: ok = SwitchDesktop(false); break;
+                    case GestureActionKind.DesktopRight: ok = SwitchDesktop(true); break;
                 }
                 if (!ok) Logger.Info(a + " was blocked by Windows (an elevated window may have focus)");
                 else Logger.Debug("sent " + a);

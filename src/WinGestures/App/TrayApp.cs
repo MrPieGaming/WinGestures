@@ -1,8 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using SynchronizationContext = System.Threading.SynchronizationContext;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using WinGestures.Core;
@@ -21,6 +23,24 @@ namespace WinGestures.App
         private GestureSettings _settings;
         private SettingsForm _settingsForm;
         private bool _exiting;
+
+        // Direct desktop switching status: a read-only line with a lime "LED" dot when on.
+        private readonly StatusLineItem _directItem;
+        private readonly Bitmap _dotOn = MakeDot(Color.FromArgb(57, 255, 20), Color.FromArgb(30, 170, 10), glow: true);
+        private readonly Bitmap _dotOff = MakeDot(Color.FromArgb(150, 150, 150), Color.FromArgb(120, 120, 120));
+        private readonly SynchronizationContext _ui;
+        private bool _statusLineClicked;
+
+        /// <summary>
+        /// A menu line that shows a status: never highlighted or selected, and (with the menu's
+        /// Closing handler) clicking it does nothing. Unlike a disabled item, its dot keeps its colour.
+        /// </summary>
+        private sealed class StatusLineItem : ToolStripMenuItem
+        {
+            public StatusLineItem(string text, Image image) : base(text, image) { }
+
+            public override bool CanSelect { get { return false; } }
+        }
 
         // Updates
         private readonly StartupOptions _options;
@@ -51,12 +71,24 @@ namespace WinGestures.App
             menu.Items.Add(_startupItem);
             menu.Items.Add(new ToolStripMenuItem("Open log folder", null, (s, e) => OpenLogFolder()));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersion) { Enabled = false });
+            _directItem = new StatusLineItem("Direct desktop switching: checking...", _dotOff);
+            menu.Items.Add(_directItem); // a section of its own: status only
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersionText) { Enabled = false });
+            menu.ItemClicked += (s, e) => _statusLineClicked = e.ClickedItem == _directItem;
+            menu.Closing += (s, e) =>
+            {
+                // The status line is read-only: clicking it keeps the menu open and does nothing.
+                if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked && _statusLineClicked) e.Cancel = true;
+                _statusLineClicked = false;
+            };
             _updateItem = new ToolStripMenuItem("Check for updates...", null, (s, e) => OnUpdateMenuItem());
             menu.Items.Add(_updateItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Exit", null, (s, e) => ExitApp()));
             menu.Opening += (s, e) => _startupItem.Checked = StartupManager.IsEnabled;
+            menu.ShowItemToolTips = true;
+            _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(); // the menu created the Forms context
 
             _tray = new NotifyIcon { ContextMenuStrip = menu, Visible = false };
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
@@ -64,6 +96,7 @@ namespace WinGestures.App
             _tray.BalloonTipClosed += (s, e) => _balloonIsUpdate = false;
 
             _service = new GestureService(_settings);
+            _service.DirectSwitchingChanged += (status, notify) => _ui.Post(_ => OnDirectSwitchingChanged(status, notify), null);
             try
             {
                 _service.Start();
@@ -85,9 +118,9 @@ namespace WinGestures.App
 
             if (_options.UpdatedFrom != null)
             {
-                Logger.Info("updated from " + _options.UpdatedFrom + " to " + Updater.CurrentVersion);
+                Logger.Info("updated from " + _options.UpdatedFrom + " to " + Updater.CurrentVersionText);
                 _tray.ShowBalloonTip(5000, "WinGestures was updated",
-                    "Now running version " + Updater.CurrentVersion + " (was " + _options.UpdatedFrom + ").", ToolTipIcon.Info);
+                    "Now running version " + Updater.CurrentVersionText + " (was " + _options.UpdatedFrom + ").", ToolTipIcon.Info);
             }
             else if (firstRun)
             {
@@ -145,8 +178,8 @@ namespace WinGestures.App
             {
                 release = await Updater.GetLatestAsync();
                 _lastUpdateCheck = DateTime.UtcNow;
-                bool newer = release.IsInstallable && ReleaseInfo.IsNewer(release.Version, Updater.CurrentVersion);
-                Logger.Info("update check: latest release " + release.Tag + (newer ? ", newer than " + Updater.CurrentVersion : ", up to date"));
+                bool newer = release.IsInstallable && Updater.IsNewerThanCurrent(release);
+                Logger.Info("update check: latest release " + release.Tag + (newer ? ", newer than " + Updater.CurrentVersionText : ", up to date"));
                 _available = newer ? release : null;
             }
             catch (Exception ex)
@@ -164,7 +197,7 @@ namespace WinGestures.App
             if (_available == null)
             {
                 if (manual)
-                    MessageBox.Show("You have the latest version of WinGestures (" + Updater.CurrentVersion + ").", "WinGestures",
+                    MessageBox.Show("You have the latest version of WinGestures (" + Updater.CurrentVersionText + ").", "WinGestures",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -184,7 +217,7 @@ namespace WinGestures.App
         {
             if (_updateBusy) return;
             var answer = MessageBox.Show(
-                "WinGestures " + release.Version + " is available (you have " + Updater.CurrentVersion + ").\n\n" +
+                "WinGestures " + release.Version + " is available (you have " + Updater.CurrentVersionText + ").\n\n" +
                 "Yes: download and install it now. WinGestures restarts by itself.\n" +
                 "No: open the release page to see what changed.",
                 "WinGestures update", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
@@ -207,7 +240,7 @@ namespace WinGestures.App
                 for (int i = 0; i < 600 && _service.IsGestureActive; i++) await System.Threading.Tasks.Task.Delay(500);
 
                 Logger.Info("installing update " + release.Version);
-                Updater.InstallAndRestart(file, Updater.CurrentVersion);
+                Updater.InstallAndRestart(file, Updater.CurrentVersionText);
                 ExitApp();
             }
             catch (Exception ex)
@@ -304,6 +337,75 @@ namespace WinGestures.App
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             UpdateTrayState();
+        }
+
+        // ---------------- direct desktop switching ----------------
+
+        private void OnDirectSwitchingChanged(DirectSwitchStatus status, bool notify)
+        {
+            if (_exiting) return;
+            switch (status.Mode)
+            {
+                case DirectSwitchMode.Active:
+                    _directItem.Text = "Direct desktop switching: on";
+                    _directItem.Image = _dotOn;
+                    _directItem.ToolTipText = "Desktop swipes and Task View go straight to Windows, so they also work while Parsec or Remote Desktop captures the keyboard.";
+                    break;
+                case DirectSwitchMode.Off:
+                    _directItem.Text = "Direct desktop switching: off";
+                    _directItem.Image = _dotOff;
+                    _directItem.ToolTipText = "Turned off in Settings: swipes send Win+Ctrl+Arrow and Win+Tab.";
+                    break;
+                default:
+                    _directItem.Text = "Direct desktop switching: unavailable";
+                    _directItem.Image = _dotOff;
+                    _directItem.ToolTipText = "Using shortcut keys instead, which Parsec or Remote Desktop can capture. Reason: " + status.Detail +
+                        ". WinGestures tries again after sleep or unlock, or when you turn the setting off and on.";
+                    break;
+            }
+            if (notify) ShowFallbackBalloon(status);
+        }
+
+        private void ShowFallbackBalloon(DirectSwitchStatus status)
+        {
+            _balloonIsUpdate = false;
+            _tray.ShowBalloonTip(10000, "Desktop swipes switched to shortcut keys",
+                "Direct desktop switching isn't working (" + status.Detail + "). Swipes still work, but not while Parsec or Remote Desktop captures the keyboard.",
+                ToolTipIcon.Warning);
+        }
+
+        /// <summary>A small round "LED" for the status line: a filled circle, with a soft halo when lit.</summary>
+        private static Bitmap MakeDot(Color fill, Color rim, bool glow = false)
+        {
+            var bmp = new Bitmap(16, 16);
+            using (var g = Graphics.FromImage(bmp))
+            using (var brush = new SolidBrush(fill))
+            using (var pen = new Pen(Color.FromArgb(41, rim), 0.5f)) // at this size, only a soft edge
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                // 3.5 px across, centred in the 16 px image slot.
+                var r = new RectangleF(6.25f, 6.25f, 3.5f, 3.5f);
+                if (glow)
+                {
+                    // Fades from the dot's edge to nothing 2.25 px further out.
+                    var halo = RectangleF.Inflate(r, 2.25f, 2.25f);
+                    using (var path = new GraphicsPath())
+                    {
+                        path.AddEllipse(halo);
+                        using (var light = new PathGradientBrush(path))
+                        {
+                            float focus = r.Width / halo.Width;
+                            light.CenterColor = Color.FromArgb(126, fill);
+                            light.SurroundColors = new[] { Color.FromArgb(0, fill) };
+                            light.FocusScales = new PointF(focus, focus);
+                            g.FillPath(light, path);
+                        }
+                    }
+                }
+                g.FillEllipse(brush, r);
+                g.DrawEllipse(pen, r);
+            }
+            return bmp;
         }
 
         private void UpdateTrayState()
@@ -439,6 +541,8 @@ namespace WinGestures.App
                 }
                 _iconOn.Dispose();
                 _iconOff.Dispose();
+                _dotOn.Dispose();
+                _dotOff.Dispose();
             }
             base.Dispose(disposing);
         }
