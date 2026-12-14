@@ -36,12 +36,13 @@ namespace ExperimentSlide
                 Application.Run(new AnimatorForm(args[1], int.Parse(args[2]), int.Parse(args[3])));
                 return 0;
             }
-            string outDir = args.Length >= 1 ? args[0] : Path.Combine(Path.GetTempPath(), "wgx-out");
+            bool dcomp = args.Length >= 1 && args[0] == "dcomp";
+            string outDir = dcomp ? args[1] : args.Length >= 1 ? args[0] : Path.Combine(Path.GetTempPath(), "wgx-out");
             Directory.CreateDirectory(outDir);
-            Experiment.LogFile = Path.Combine(outDir, "progress.txt");
+            Experiment.LogFile = Path.Combine(outDir, dcomp ? "progress-dcomp.txt" : "progress.txt");
             try
             {
-                return new Experiment(outDir).Run();
+                return dcomp ? new Experiment(outDir).RunDComp() : new Experiment(outDir).Run();
             }
             catch (Exception ex)
             {
@@ -50,7 +51,7 @@ namespace ExperimentSlide
             }
             finally
             {
-                File.WriteAllText(Path.Combine(outDir, "log.txt"), Experiment.LogText.ToString());
+                File.WriteAllText(Path.Combine(outDir, dcomp ? "log-dcomp.txt" : "log.txt"), Experiment.LogText.ToString());
             }
         }
     }
@@ -105,8 +106,10 @@ namespace ExperimentSlide
     /// <summary>The overlay stand-in: topmost, borderless, tool window, never activated.</summary>
     internal sealed class HostForm : Form
     {
-        public HostForm(Rectangle r)
+        private readonly bool _noRedirection;
+        public HostForm(Rectangle r, bool noRedirection = false)
         {
+            _noRedirection = noRedirection;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             Bounds = r;
@@ -122,6 +125,7 @@ namespace ExperimentSlide
             {
                 var cp = base.CreateParams;
                 cp.ExStyle |= 0x80 /*TOOLWINDOW*/ | 0x08000000 /*NOACTIVATE*/ | 0x8 /*TOPMOST*/;
+                if (_noRedirection) cp.ExStyle |= 0x00200000 /*NOREDIRECTIONBITMAP*/;
                 return cp;
             }
         }
@@ -525,17 +529,150 @@ namespace ExperimentSlide
             return found;
         }
 
-        private const byte VK_LWIN = 0x5B, VK_CONTROL = 0x11, VK_LEFT = 0x25;
+        private const byte VK_LWIN = 0x5B, VK_CONTROL = 0x11, VK_LEFT = 0x25, VK_RIGHT = 0x27;
         private static void Chord(byte a, byte b, byte c)
         {
             keybd_event(a, 0, a == VK_LWIN ? 1u : 0u, UIntPtr.Zero);
             keybd_event(b, 0, 0, UIntPtr.Zero);
-            keybd_event(c, 0, c == VK_LEFT ? 1u : 0u, UIntPtr.Zero);
+            keybd_event(c, 0, c == VK_LEFT || c == VK_RIGHT ? 1u : 0u, UIntPtr.Zero);
             Thread.Sleep(30);
-            keybd_event(c, 0, (c == VK_LEFT ? 1u : 0u) | 2u, UIntPtr.Zero);
+            keybd_event(c, 0, (c == VK_LEFT || c == VK_RIGHT ? 1u : 0u) | 2u, UIntPtr.Zero);
             keybd_event(b, 0, 2u, UIntPtr.Zero);
             keybd_event(a, 0, (a == VK_LWIN ? 1u : 0u) | 2u, UIntPtr.Zero);
         }
+
+        // ================= DirectComposition shared thumbnail visuals (undocumented dwmapi #147) =================
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DcNoArg(IntPtr self);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DcOutPtr(IntPtr self, out IntPtr o);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DcTarget(IntPtr self, IntPtr hwnd, int topmost, out IntPtr target);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DcPtr(IntPtr self, IntPtr p);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DcFloat(IntPtr self, float f);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DcAddVisual(IntPtr self, IntPtr visual, int insertAbove, IntPtr reference);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int SharedThumbFn(IntPtr dest, IntPtr src, uint flags, ref DWM_THUMBNAIL_PROPERTIES props, IntPtr dcompDevice, out IntPtr visual, out IntPtr thumb);
+
+        private static T VSlot<T>(IntPtr obj, int slot) where T : class
+        {
+            IntPtr vt = Marshal.ReadIntPtr(obj);
+            return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vt, slot * IntPtr.Size), typeof(T)) as T;
+        }
+
+        public int RunDComp()
+        {
+            LogEnvironment();
+            string problem;
+            if (!_vd.Init(out problem)) { Log("internal desktop API unavailable: " + problem); return 1; }
+            Guid first = _vd.CurrentId();
+            Log("desktops: " + _vd.Count());
+            StartAnimator("C", 40, 420);
+            Chord(VK_LWIN, VK_CONTROL, VK_RIGHT);
+            if (!WaitUntil(() => _vd.CurrentId() != first, 5000)) { Log("could not go to the right-hand desktop"); return 1; }
+            Pump(1000);
+            StartAnimator("D", 40, 40);
+            Pump(2500);
+            IntPtr hD = FindTitle("WGX-D");
+            Chord(VK_LWIN, VK_CONTROL, VK_LEFT);
+            if (!WaitUntil(() => _vd.CurrentId() == first, 5000)) { Log("could not come back"); return 1; }
+            Pump(1500);
+            IntPtr hC = FindTitle("WGX-C");
+            Log("C=" + hC + " cloaked=" + Cloaked(hC) + ", D=" + hD + " cloaked=" + Cloaked(hD));
+
+            var rect = new Rectangle(0, 0, 1000, 700);
+            var host = new HostForm(rect, true);
+            host.Show();
+            Pump(500);
+
+            IntPtr d3d;
+            int hr = D3D11CreateDevice(IntPtr.Zero, 1 /*HARDWARE*/, IntPtr.Zero, 0x20 /*BGRA*/, IntPtr.Zero, 0, 7, out d3d, IntPtr.Zero, IntPtr.Zero);
+            if (hr != 0) hr = D3D11CreateDevice(IntPtr.Zero, 5 /*WARP*/, IntPtr.Zero, 0x20, IntPtr.Zero, 0, 7, out d3d, IntPtr.Zero, IntPtr.Zero);
+            Log("D3D11CreateDevice hr=0x" + hr.ToString("X8"));
+            Guid iidDxgi = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c"), iidDesk = new Guid("5f4633fe-1e08-4cb8-8c75-ce24333f5602");
+            IntPtr dxgi, dev, target, root;
+            Marshal.QueryInterface(d3d, ref iidDxgi, out dxgi);
+            hr = DCompositionCreateDevice3(dxgi, ref iidDesk, out dev);
+            Log("DCompositionCreateDevice3 hr=0x" + hr.ToString("X8"));
+            hr = VSlot<DcTarget>(dev, 24)(dev, host.Handle, 1, out target);
+            Log("CreateTargetForHwnd hr=0x" + hr.ToString("X8"));
+            hr = VSlot<DcOutPtr>(dev, 6)(dev, out root);
+            hr |= VSlot<DcPtr>(target, 3)(target, root);
+            Log("CreateVisual+SetRoot hr=0x" + hr.ToString("X8"));
+
+            IntPtr fn = GetProcAddress(LoadLibrary("dwmapi.dll"), (IntPtr)147);
+            Log("dwmapi ordinal 147 = " + fn);
+            if (fn == IntPtr.Zero) return 1;
+            var create = (SharedThumbFn)Marshal.GetDelegateForFunctionPointer(fn, typeof(SharedThumbFn));
+            var dests = new[] { new Rectangle(0, 0, 490, 340), new Rectangle(510, 0, 490, 340) };
+            var srcs = new[] { hC, hD };
+            var thumbs = new IntPtr[2];
+            for (int i = 0; i < 2; i++)
+            {
+                if (srcs[i] == IntPtr.Zero) continue;
+                var p = new DWM_THUMBNAIL_PROPERTIES
+                {
+                    dwFlags = 0x1 | 0x4 | 0x8 | 0x10,
+                    rcDestination = new RECT { Left = dests[i].Left, Top = dests[i].Top, Right = dests[i].Right, Bottom = dests[i].Bottom },
+                    opacity = 255,
+                    fVisible = true,
+                    fSourceClientAreaOnly = false,
+                };
+                IntPtr visual = IntPtr.Zero;
+                var sw0 = Stopwatch.StartNew();
+                hr = create(host.Handle, srcs[i], 0, ref p, dev, out visual, out thumbs[i]);
+                Log("DwmpCreateSharedThumbnailVisual(" + (i == 0 ? "C current" : "D other desktop") + ") hr=0x" + hr.ToString("X8") + " in " + sw0.Elapsed.TotalMilliseconds.ToString("F2") + " ms, visual=" + visual);
+                if (hr == 0 && visual != IntPtr.Zero)
+                {
+                    int ahr = VSlot<DcAddVisual>(root, 16)(root, visual, 0, IntPtr.Zero);
+                    Log("  AddVisual hr=0x" + ahr.ToString("X8"));
+                }
+            }
+            hr = VSlot<DcNoArg>(dev, 3)(dev);
+            Log("Commit hr=0x" + hr.ToString("X8"));
+            Pump(800);
+
+            Bitmap a = Capture(rect);
+            Pump(1000);
+            Bitmap b = Capture(rect);
+            a.Save(Path.Combine(_out, "dcomp-t0.png"), ImageFormat.Png);
+            b.Save(Path.Combine(_out, "dcomp-t1.png"), ImageFormat.Png);
+            Log("dcomp liveness: C(current) changed " + Diff(a, b, dests[0]).ToString("F3") + ", D(other desktop) changed " + Diff(a, b, dests[1]).ToString("F3")
+                + ", colours " + DistinctColours(b, dests[0]) + "/" + DistinctColours(b, dests[1]));
+
+            // Move the whole tree: one property and one Commit per frame, however many thumbnails.
+            var call = new Stopwatch();
+            var frame = Stopwatch.StartNew();
+            var intervals = new List<double>();
+            double last = 0;
+            for (int f = 0; f < 120; f++)
+            {
+                call.Start();
+                VSlot<DcFloat>(root, 4)(root, (float)(Math.Sin(f / 10.0) * 200));
+                VSlot<DcNoArg>(dev, 3)(dev);
+                call.Stop();
+                DwmFlush();
+                double t = frame.Elapsed.TotalMilliseconds;
+                intervals.Add(t - last);
+                last = t;
+            }
+            intervals.Sort();
+            Log("dcomp move root 120 frames: SetOffsetX+Commit " + (call.Elapsed.TotalMilliseconds * 1000 / 120).ToString("F1") + " us per frame; frame interval median "
+                + intervals[60].ToString("F2") + " ms, p95 " + intervals[114].ToString("F2") + " ms");
+            VSlot<DcFloat>(root, 4)(root, 250f);
+            VSlot<DcNoArg>(dev, 3)(dev);
+            Pump(400);
+            Bitmap moved = Capture(rect);
+            moved.Save(Path.Combine(_out, "dcomp-moved-250.png"), ImageFormat.Png);
+            Log("after SetOffsetX(250): region 0..250 now background? changed " + Diff(b, moved, new Rectangle(0, 0, 240, 340)).ToString("F3"));
+
+            host.Close();
+            foreach (var pr in _procs) { try { if (!pr.HasExited) pr.Kill(); } catch { } }
+            Log("dcomp done");
+            return 0;
+        }
+
+        [DllImport("d3d11.dll")] private static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, IntPtr levels, uint nLevels, uint sdk, out IntPtr device, IntPtr level, IntPtr context);
+        [DllImport("dcomp.dll")] private static extern int DCompositionCreateDevice3(IntPtr renderingDevice, ref Guid iid, out IntPtr device);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadLibrary(string name);
+        [DllImport("kernel32.dll")] private static extern IntPtr GetProcAddress(IntPtr module, IntPtr ordinal);
 
         // ---- P/Invoke
 

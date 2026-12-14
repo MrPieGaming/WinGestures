@@ -25,6 +25,17 @@ jobs:
           "exit code: $($p.ExitCode)"
           Get-Content (Join-Path $out 'log.txt')
 
+      - name: Run DirectComposition experiment
+        if: always()
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'wgx-out'
+          $exe = Resolve-Path 'tests/ExperimentSlide/bin/Release/net48/ExperimentSlide.exe'
+          $p = Start-Process $exe -ArgumentList 'dcomp', "`"$out`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); "experiment timed out" }
+          "exit code: $($p.ExitCode)"
+          Get-Content (Join-Path $out 'progress-dcomp.txt')
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
