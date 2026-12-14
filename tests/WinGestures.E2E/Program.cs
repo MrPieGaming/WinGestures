@@ -89,7 +89,7 @@ namespace WinGestures.E2E
 
         private static void ForwardScroll()
         {
-            Console.WriteLine("== Hold Forward, move down, hold still -> continuous slow scroll down");
+            Console.WriteLine("== Hold Forward, move down, hold still -> pointer moves, continuous scroll down");
             var anchor = Center();
             Drain();
             Mouse(MOUSEEVENTF_XDOWN, 2);
@@ -99,7 +99,7 @@ namespace WinGestures.E2E
             Thread.Sleep(2000);
             POINT p;
             GetCursorPos(out p);
-            Check(p.X == anchor.X && p.Y == anchor.Y, "pointer stayed at the anchor (" + p.X + "," + p.Y + " vs " + anchor.X + "," + anchor.Y + ")");
+            Check(p.Y > anchor.Y + 50, "pointer moved freely while Forward was held (" + p.X + "," + p.Y + " from " + anchor.X + "," + anchor.Y + ")");
             var during = Drain();
             Mouse(MOUSEEVENTF_XUP, 2);
             Thread.Sleep(300);

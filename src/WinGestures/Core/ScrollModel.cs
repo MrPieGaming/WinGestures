@@ -3,8 +3,10 @@ using System;
 namespace WinGestures.Core
 {
     /// <summary>
-    /// Anchor scrolling: tracks the vertical offset of the (frozen) pointer from the anchor and
-    /// turns it into a stream of small wheel deltas over time. Pure logic, no Win32.
+    /// Anchor scrolling: tracks the vertical offset of the pointer from the anchor and turns it
+    /// into a stream of small wheel deltas over time. The offset is clamped at the full-speed
+    /// distance, which means the anchor follows the pointer beyond it, so moving back responds
+    /// at once. Pure logic, no Win32.
     /// </summary>
     public sealed class ScrollModel
     {

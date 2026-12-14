@@ -29,6 +29,7 @@ namespace WinGestures.App
             public EventKind Kind;
             public GestureButton Button;
             public int X, Y;
+            public bool Blocked; // the hook swallowed the event
             public string Reason;
         }
 
@@ -45,7 +46,7 @@ namespace WinGestures.App
         private volatile GestureSettings _settings;
         private long _heartbeatsSeen;
         private bool _highResTimer;
-        private int _anchorX, _anchorY;
+        private int _pointerX, _pointerY; // where the pointer really is during a gesture
 
         public GestureService(GestureSettings settings)
         {
@@ -185,7 +186,7 @@ namespace WinGestures.App
                         : decision.Notify == HookNotify.ButtonUp ? EventKind.ButtonUp
                         : decision.Notify == HookNotify.Move ? EventKind.Move
                         : EventKind.HookCancel;
-                    _queue.Enqueue(new QueuedEvent { Kind = k, Button = button, X = data.pt.X, Y = data.pt.Y });
+                    _queue.Enqueue(new QueuedEvent { Kind = k, Button = button, X = data.pt.X, Y = data.pt.Y, Blocked = decision.Swallow });
                     _signal.Set();
                     break;
             }
@@ -247,15 +248,21 @@ namespace WinGestures.App
             switch (e.Kind)
             {
                 case EventKind.ButtonDown:
-                    _anchorX = e.X;
-                    _anchorY = e.Y;
+                    _pointerX = e.X;
+                    _pointerY = e.Y;
                     _engine.ButtonDown(e.Button, _settings, DpiScaleAt(e.X, e.Y), actions);
                     _heartbeat.Start(Now, Interlocked.Read(ref _heartbeatsSeen));
                     break;
                 case EventKind.Move:
-                    // The pointer is held at the anchor, so each event's position minus the anchor
-                    // is the movement since the previous event.
-                    if (_engine.IsActive) _engine.Move(e.X - _anchorX, e.Y - _anchorY, actions);
+                    // Movement since the previous event: the event's position minus where the
+                    // pointer actually is. A blocked move (Back) leaves the pointer where it was;
+                    // a passed move (Forward) puts it at the event's position.
+                    if (_engine.IsActive) _engine.Move(e.X - _pointerX, e.Y - _pointerY, actions);
+                    if (!e.Blocked)
+                    {
+                        _pointerX = e.X;
+                        _pointerY = e.Y;
+                    }
                     break;
                 case EventKind.ButtonUp:
                     _engine.ButtonUp(e.Button, actions);

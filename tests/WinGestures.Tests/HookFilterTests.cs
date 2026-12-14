@@ -22,22 +22,32 @@ namespace WinGestures.Tests
         }
 
         [Fact]
-        public void SwallowsThumbButtonAndHoldsPointer()
+        public void ForwardSwallowsButtonButLetsPointerMove()
         {
             var down = D(MouseEventKind.XButtonDown, GestureButton.Forward);
             Assert.True(down.Swallow);
             Assert.Equal(HookNotify.ButtonDown, down.Notify);
+            Assert.False(_f.PointerFrozen);
 
             var move = D(MouseEventKind.Move);
-            Assert.True(move.Swallow);
-            Assert.Equal(HookNotify.Move, move.Notify);
+            Assert.False(move.Swallow);                  // the pointer moves freely...
+            Assert.Equal(HookNotify.Move, move.Notify);  // ...but the worker still sees it
 
             Assert.False(D(MouseEventKind.Other).Swallow); // wheel etc. untouched
 
             var up = D(MouseEventKind.XButtonUp, GestureButton.Forward);
             Assert.True(up.Swallow);
             Assert.Equal(HookNotify.ButtonUp, up.Notify);
-            Assert.False(D(MouseEventKind.Move).Swallow);
+            Assert.Equal(HookNotify.None, D(MouseEventKind.Move).Notify);
+        }
+
+        [Fact]
+        public void BackSwallowsButtonAndHoldsPointer()
+        {
+            Assert.True(D(MouseEventKind.XButtonDown, GestureButton.Back).Swallow);
+            var move = D(MouseEventKind.Move);
+            Assert.True(move.Swallow);
+            Assert.Equal(HookNotify.Move, move.Notify);
         }
 
         [Fact]

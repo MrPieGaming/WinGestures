@@ -11,7 +11,7 @@ Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works wit
   - Where you press becomes an invisible anchor. Move below it to scroll down, above it to scroll up.
   - It keeps scrolling while you hold the mouse away from the anchor, even without moving. Further away = faster, up to a cap.
   - A small dead zone around the anchor stops scrolling. Releasing the button stops at once. No momentum.
-  - The pointer stays put at the anchor, so the same window keeps scrolling.
+  - The pointer moves normally while you scroll, and the scrolling goes to whatever is under it, as with a scroll wheel. If you move past the point where full speed is reached, the anchor follows along, so moving back slows down or reverses the scroll straight away.
 - **Just click** Back or Forward (press and release without swiping or leaving the dead zone) and you get a normal Back / Forward click.
 - Everything else your mouse does passes through untouched.
 
@@ -104,7 +104,7 @@ WinGestures sends many small wheel steps for smooth scrolling. Modern apps (brow
 Windows sends the wheel to the window under the pointer when *Settings → Bluetooth & devices → Mouse → Scroll inactive windows when hovering over them* is on (the default). Otherwise it goes to the focused window.
 
 **The pointer seems frozen.**
-While Forward or Back is held, the pointer is deliberately held where you pressed. It is released the moment you let go. If a release is ever lost (for example the mouse disconnects mid-gesture), click any other mouse button, which cancels the gesture. Gestures are also cancelled automatically when you lock the PC, it goes to sleep, you disable WinGestures, or Windows stops delivering input to it.
+While Back is held, the pointer is deliberately held where you pressed. It is released the moment you let go. If a release is ever lost (for example the mouse disconnects mid-gesture), click any other mouse button, which cancels the gesture. The same click also stops scrolling if a Forward release is ever lost. Gestures are also cancelled automatically when you lock the PC, it goes to sleep, you disable WinGestures, or Windows stops delivering input to it.
 
 **Swiping switches desktops the "wrong" way.**
 Tick **Invert desktop direction** in Settings.
@@ -129,7 +129,7 @@ Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%
 
 - A low-level mouse hook (`WH_MOUSE_LL`) runs on its own high-priority thread. The callback only decides whether to block the event and queues a small record; all real work happens on a separate worker thread, so Windows never times out (and silently drops) the hook.
 - Thumb-button presses are held back. When you release without a gesture, WinGestures sends the normal click itself with `SendInput`.
-- While a button is held, pointer movement is blocked (so the pointer stays at the anchor) and measured instead.
+- While Back is held, pointer movement is blocked (so the pointer stays put) and measured instead. While Forward is held, the pointer moves normally and its distance from the anchor is measured.
 - Anchor scrolling runs on a timer (about 125 Hz while scrolling) and sends wheel deltas smaller than 120, carrying the fractions between steps.
 - Everything WinGestures injects is tagged, and the hook ignores its own input.
 - While a gesture is held, WinGestures sends itself a tagged 1-pixel "heartbeat" move twice a second, which its hook swallows. If the hook stops seeing heartbeats (lock screen, hook removed by Windows), the gesture is cancelled and the hook is reinstalled, so scrolling can never run away.

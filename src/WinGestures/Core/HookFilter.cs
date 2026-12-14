@@ -81,8 +81,10 @@ namespace WinGestures.Core
             switch (kind)
             {
                 case MouseEventKind.Move:
-                    if (_freezePointer && _active != GestureButton.None) return new HookDecision(true, HookNotify.Move);
-                    return HookDecision.PassThrough;
+                    if (_active == GestureButton.None) return HookDecision.PassThrough;
+                    // Back holds the pointer still; Forward lets it move. Either way the worker
+                    // gets the position.
+                    return new HookDecision(_freezePointer, HookNotify.Move);
 
                 case MouseEventKind.XButtonDown:
                     if (!_enabled || button == GestureButton.None) return HookDecision.PassThrough;
@@ -92,7 +94,8 @@ namespace WinGestures.Core
                         if (_active == GestureButton.None || _active == button)
                         {
                             _active = button;
-                            _freezePointer = true;
+                            // Swipes hold the pointer still; anchor scrolling lets it move freely.
+                            _freezePointer = button == GestureButton.Back;
                             SetSwallowUp(button, true);
                             return new HookDecision(true, HookNotify.ButtonDown);
                         }
