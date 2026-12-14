@@ -55,10 +55,6 @@ static class Experiment
         Console.WriteLine("OS build " + Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuild", "") + "." + Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR", ""));
         Console.WriteLine("explorer running: " + (Process.GetProcessesByName("explorer").Length > 0));
         Console.WriteLine("foreground: " + Describe(GetForegroundWindow()));
-        Watch("ShellExecute shell:::{3080F90E...}", () => Console.WriteLine("   ShellExecute returned " + ShellExecute(IntPtr.Zero, null, "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}", null, null, 1)));
-        Watch("explorer.exe shell:::{3080F90E...}", () => Process.Start("explorer.exe", "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}"));
-        Watch("Win+Tab keys", () => Chord(0x5B, 0x09));
-
         try
         {
             var sp = (ISP)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("C2F03A33-21F5-47FA-B4BB-156362A2F239")));
@@ -69,6 +65,24 @@ static class Experiment
                 Console.WriteLine("QueryService " + s + " -> 0x" + hr.ToString("X8"));
                 if (hr != 0 || !(s.StartsWith("53F5") || s.StartsWith("A317"))) continue;
                 int n; Slot<OutInt>(p, 3)(p, out n); Console.WriteLine("  desktops: " + n);
+                var np = Process.Start("notepad.exe"); Thread.Sleep(3000);
+                Console.WriteLine("  [focus] after starting notepad: " + Describe(GetForegroundWindow()));
+                Chord(0x5B, 0x11, 0x44); Thread.Sleep(1500);
+                Console.WriteLine("  [focus] keys Win+Ctrl+D (new empty desktop): " + Describe(GetForegroundWindow()));
+                Chord(0x5B, 0x11, 0x25); Thread.Sleep(1500);
+                Console.WriteLine("  [focus] keys Win+Ctrl+Left (back to notepad): " + Describe(GetForegroundWindow()));
+                IntPtr c0; Slot<OutPtr>(p, 6)(p, out c0); IntPtr r0; Slot<Adj>(p, 8)(p, c0, 4, out r0);
+                Slot<Sw>(p, 9)(p, r0); Thread.Sleep(1500);
+                Console.WriteLine("  [focus] API switch right (empty desktop): " + Describe(GetForegroundWindow()));
+                Slot<Sw>(p, 9)(p, c0); Thread.Sleep(1500);
+                Console.WriteLine("  [focus] API switch left (notepad desktop): " + Describe(GetForegroundWindow()));
+                Chord(0x5B, 0x11, 0x27); Thread.Sleep(1500);
+                Console.WriteLine("  [focus] keys Win+Ctrl+Right (empty desktop): " + Describe(GetForegroundWindow()));
+                Slot<Sw>(p, 9)(p, c0); Thread.Sleep(1500);
+                Console.WriteLine("  [focus] API switch left from keys-desktop: " + Describe(GetForegroundWindow()));
+                Chord(0x5B, 0x11, 0x73); Thread.Sleep(1500);
+                try { np.Kill(); } catch { }
+                Slot<OutInt>(p, 3)(p, out n); Console.WriteLine("  desktops: " + n);
                 Chord(0x5B, 0x11, 0x44); Thread.Sleep(1500); // Win+Ctrl+D: new desktop, switches to it
                 Slot<OutInt>(p, 3)(p, out n); IntPtr cur; Slot<OutPtr>(p, 6)(p, out cur);
                 Console.WriteLine("  after Win+Ctrl+D: desktops " + n + ", current " + Id(cur));
