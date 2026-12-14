@@ -145,7 +145,11 @@ namespace WinGestures.E2E
             Console.WriteLine("   desktops: " + DesktopCount() + ", current #" + start);
             Check(start == 0 && DesktopCount() >= 2, "a second desktop exists to the right of the current one");
 
-            if (_direct) ShortSlide(start);
+            if (_direct)
+            {
+                RaiseColourWindow("WGE2E orange"); // the desktop switches above let the runner's terminal cover it
+                ShortSlide(start);
+            }
 
             Console.WriteLine("== Hold Back, swipe left -> the desktop on the right (natural direction)");
             Swipe(-20, 0);
@@ -266,6 +270,21 @@ namespace WinGestures.E2E
             t.SetApartmentState(ApartmentState.STA);
             t.Start();
             shown.WaitOne(5000);
+            Thread.Sleep(500);
+        }
+
+        /// <summary>Puts a colour window back above the runner's own windows, without making it topmost.</summary>
+        private static void RaiseColourWindow(string title)
+        {
+            Form form;
+            lock (ColourWindows) form = ColourWindows.FirstOrDefault(f => f.Text == title);
+            if (form == null) return;
+            form.Invoke((Action)(() =>
+            {
+                form.TopMost = true;
+                form.TopMost = false;
+                form.BringToFront();
+            }));
             Thread.Sleep(500);
         }
 
