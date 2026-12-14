@@ -100,7 +100,7 @@ The exe has to be in a folder you can write to for this to work. If it isn't, Wi
 Shortcut keys such as Win+Ctrl+Arrow and Win+Tab go to whichever app has the keyboard. Apps that capture the keyboard to forward it to another PC, such as **Parsec with Immersive keyboard mode** or Remote Desktop, would send them to that other PC. So WinGestures switches desktops and opens Task View without keys:
 
 - **Desktops**: through the same interface Windows uses for its own desktop switching, with the same slide animation as Win+Ctrl+Arrow (on Windows 11 24H2 and later; older versions switch without the animation). Focus moves to the new desktop exactly as with the keys, so typing doesn't keep going to Parsec after you swipe away.
-- **Task View**: through the shell command behind the taskbar's Task View button.
+- **Task View**: through the shell command behind the taskbar's Task View button. (1.1.1 fixes swipe-up Task View when Direct desktop switching is on.)
 
 Microsoft doesn't document the desktop interface and changes it between Windows versions. WinGestures recognises Windows 10, Windows 11 22H2/23H2 and Windows 11 24H2 or later, checks it against Windows' own record at start-up, and confirms every switch. If any of that fails (an unknown Windows build, or Explorer misbehaving), it **falls back to the shortcut keys**, shows a notification once, and the tray menu line turns grey (hover over it for the reason). Everything still works then, just not while another app captures the keyboard. WinGestures tries again after sleep or unlocking, or when you turn the setting off and on.
 

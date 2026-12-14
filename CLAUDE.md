@@ -35,10 +35,10 @@ A Windows tray app that gives a mouse's two thumb buttons Mac-style gestures (ma
 
 | Path | What |
 | --- | --- |
-| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy` |
+| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` |
 | `src/WinGestures/Native/` | Win32: `MouseHook`, `InputSender`, `NativeMethods`, `VirtualDesktopApi` (undocumented Explorer interface + `TaskViewLauncher`) |
 | `src/WinGestures/App/` | `TrayApp` (menu, status line, balloons), `SettingsForm` (OK/Cancel/Apply with change tracking), `GestureService` (hook thread → queue → MTA worker thread), `Updater`, `SettingsStore`, `Logger`, `StartupManager`, `AppPaths`, `StartupOptions` |
-| `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (100 tests at 1.1.0) |
+| `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (102 tests at 1.1.1) |
 | `tests/WinGestures.E2E/` | End-to-end test that drives the real exe with synthetic input. **CI only** (it switches desktops and presses keys) |
 | `tools/make-icon.ps1` | Generates `Resources/WinGestures.ico` |
 | `docs/research/` | Research reports (on research branches, not on `main` unless merged deliberately) |
@@ -63,7 +63,7 @@ Runs on pushes to `main`, `feature/**`, tags `v*`, and PRs:
 1. Build (tag builds pass `-p:Version=<tag without v>`), then the unit tests.
 2. Start the exe and check that it stays running with the mouse hook installed.
 3. E2E test with direct desktop switching **on**, then again with it **off** (shortcut-key path).
-4. SHA-256 file, upload artifact.
+4. SHA-256 file, upload artifact (`if: always()` so a failed E2E still leaves a Release build to try).
 5. On a `v*` tag: `gh release create` with `WinGestures.exe` and `WinGestures.exe.sha256`. A tag containing `-` is published as a **pre-release**.
 6. On non-tag builds: a real self-update test. A copy built as 0.0.1 must update itself to the latest release and restart.
 
@@ -127,7 +127,7 @@ Linked sessions:
 - End with a report: the branch, the commit, what changed, what was tested, and open questions for the owner.
 - Update this file on their branch when their work changes anything in it. The master session reviews that edit along with the rest of the diff.
 
-## Open threads (as of 1.1.0, 2026-12-14)
+## Open threads (as of 1.1.1, 2026-12-14)
 
 - **macOS-style live desktop slide:** the research report is `docs/research/macos-space-swipe.md` on branch `claude/slide-research-0c55dc`. Its recommendation: a per-monitor overlay of live DWM thumbnails that follows the mouse 1:1, a real non-animated switch early under the overlay, and a spring on release. Waiting on the owner's answers to its 7 open questions before anything is built. The animated switch call (`SwitchDesktopWithAnimation`, slot 22) blocks the worker for about 0.45 s; fix that in whatever is built next.
 - Leftover branches still on GitHub: `feature/desktop-api` (merged into 1.1.0), `feature/slide-research` (CI experiment), `claude/dot-tuning-6bf642` (merged), `claude/slide-research-0c55dc` (report). Delete them only with the owner's OK.
