@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: write
+  # Needed for Azure OIDC when repository variable CODE_SIGNING is true.
+  id-token: write
 
 jobs:
   build:
@@ -28,6 +30,37 @@ jobs:
 
       - name: Build
         run: dotnet build WinGestures.sln -c Release ${{ steps.version.outputs.prop }}
+
+      # Optional Authenticode signing. Off until vars.CODE_SIGNING is true and Azure secrets exist.
+      # See docs/code-signing.md. Never invent or commit certificate material.
+      - name: Azure login for code signing
+        if: ${{ vars.CODE_SIGNING == 'true' }}
+        uses: azure/login@v2
+        with:
+          # OIDC federated credential (preferred). For a client secret instead, add
+          # client-secret: ${{ secrets.AZURE_CLIENT_SECRET }} — see docs/code-signing.md.
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign WinGestures.exe
+        if: ${{ vars.CODE_SIGNING == 'true' }}
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.TRUSTED_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\src\WinGestures\bin\Release\net48\WinGestures.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: WinGestures
+          description-url: https://github.com/MrPieGaming/WinGestures
+
+      - name: Verify Authenticode signature
+        if: ${{ vars.CODE_SIGNING == 'true' }}
+        shell: pwsh
+        run: tools/verify-signature.ps1 -ExePath src/WinGestures/bin/Release/net48/WinGestures.exe
 
       - name: Unit tests
         run: dotnet test tests/WinGestures.Tests/WinGestures.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
@@ -106,10 +139,16 @@ jobs:
         run: |
           $dir = 'src/WinGestures/bin/Release/net48'
           $hash = (Get-FileHash "$dir/WinGestures.exe" -Algorithm SHA256).Hash
+          $signed = '${{ vars.CODE_SIGNING }}' -eq 'true'
+          if ($signed) {
+            $screen = 'This build is Authenticode-signed. Windows SmartScreen may still warn until the publisher builds reputation; if it does, click **More info**, then **Run anyway**. See the README for details.'
+          } else {
+            $screen = 'The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**. See the README for details.'
+          }
           $notes = @"
           Download **WinGestures.exe** below and run it. No installer, needs nothing else (Windows 10 or 11). If you already run WinGestures 1.0.2 or later, it updates itself.
 
-          The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**. See the README for details.
+          $screen
 
           SHA-256: ``$hash``
           "@
@@ -122,7 +161,7 @@ jobs:
             $notes = @"
           **Test build.** Download **WinGestures.exe** below and run it in place of your current copy. Installed copies don't update to test builds on their own; this one updates itself to the next regular release.
 
-          The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**.
+          $screen
 
           SHA-256: ``$hash``
           "@

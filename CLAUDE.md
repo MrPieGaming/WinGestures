@@ -60,12 +60,14 @@ dotnet test tests/WinGestures.Tests/WinGestures.Tests.csproj -c Release --no-bui
 
 Runs on pushes to `main`, `feature/**`, tags `v*`, and PRs:
 
-1. Build (tag builds pass `-p:Version=<tag without v>`), then the unit tests.
-2. Start the exe and check that it stays running with the mouse hook installed.
-3. E2E test with direct desktop switching **on**, then again with it **off** (shortcut-key path).
-4. SHA-256 file, upload artifact (`if: always()` so a failed E2E still leaves a Release build to try).
-5. On a `v*` tag: `gh release create` with `WinGestures.exe` and `WinGestures.exe.sha256`. A tag containing `-` is published as a **pre-release**.
-6. On non-tag builds: a real self-update test. A copy built as 0.0.1 must update itself to the latest release and restart.
+1. Build (tag builds pass `-p:Version=<tag without v>`).
+2. Optional Authenticode sign + verify when `vars.CODE_SIGNING` is `true` (Azure Artifact Signing; see `docs/code-signing.md`).
+3. Unit tests.
+4. Start the exe and check that it stays running with the mouse hook installed.
+5. E2E test with direct desktop switching **on**, then again with it **off** (shortcut-key path).
+6. SHA-256 file, upload artifact (`if: always()` so a failed E2E still leaves a Release build to try).
+7. On a `v*` tag: `gh release create` with `WinGestures.exe` and `WinGestures.exe.sha256`. A tag containing `-` is published as a **pre-release**.
+8. On non-tag builds: a real self-update test. A copy built as 0.0.1 must update itself to the latest release and restart.
 
 **How to release:**
 
@@ -106,7 +108,11 @@ Never claim a release is done until the workflow passed and the assets exist.
 
 ## README
 
-The README must stay accurate for an end user. It covers download, first run (the SmartScreen "More info → Run anyway" step for the unsigned exe), Keychron Launcher (thumb buttons left as default Back/Forward), every setting, updates and test builds, direct desktop switching, troubleshooting, and the elevated-window limitation. Update it in the same commit as the behaviour change.
+The README must stay accurate for an end user. It covers download, first run (the SmartScreen "More info → Run anyway" step while unsigned or until publisher reputation exists), Keychron Launcher (thumb buttons left as default Back/Forward), every setting, updates and test builds, direct desktop switching, troubleshooting, and the elevated-window limitation. Update it in the same commit as the behaviour change.
+
+## Code signing
+
+Release builds stay unsigned until the owner enables Azure Artifact Signing. Details and the exact GitHub secrets/variables checklist are in `docs/code-signing.md`. When repository variable `CODE_SIGNING` is `true`, CI signs and timestamps `WinGestures.exe` after build (before checksum/release) and fails if the signature is not Valid. Do not commit certificates, PFX files, or secret values.
 
 ## Working with the owner
 

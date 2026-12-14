@@ -27,12 +27,12 @@ It is a single small `.exe` (.NET Framework 4.8, which is built into Windows 10 
 
 Double-click `WinGestures.exe`.
 
-The exe is not code-signed, so the first time Windows may show **"Windows protected your PC"** (SmartScreen):
+Until releases are Authenticode-signed (see [docs/code-signing.md](docs/code-signing.md)), or even for a newly signed build that has not built SmartScreen reputation yet, Windows may show **"Windows protected your PC"** (SmartScreen):
 
 1. Click **More info**.
 2. Click **Run anyway**.
 
-If instead nothing seems to happen, or Windows says the file is blocked: right-click the exe → **Properties** → tick **Unblock** at the bottom → **OK**, then run it again.
+If instead nothing seems to happen, or Windows says the file is blocked: right-click the exe → **Properties** → tick **Unblock** at the bottom → **OK**, then run it again. That clears the download Mark of the Web; it does not replace code signing.
 
 WinGestures then sits in the notification area (bottom right; you may need to click **^** to see it, and you can drag it onto the taskbar to keep it visible). A short notice appears the first time.
 
