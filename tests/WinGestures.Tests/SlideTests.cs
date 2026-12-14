@@ -167,6 +167,44 @@ namespace WinGestures.Tests
         }
 
         [Fact]
+        public void FlickStillCountsWhenBackIsReleasedJustAfterTheMouseStops()
+        {
+            // As on CI and with a real hand: moves every 15.6 ms, then Back released 30 ms later.
+            var t = new SlideTracker(1, SlideTracker.TravelFor(1024), false, true, 48 / SlideTracker.TravelFor(1024));
+            double now = 0;
+            for (int i = 0; i < 9; i++)
+            {
+                now += 0.0156;
+                t.AddMovement(-20, now);
+            }
+            Assert.Equal(1, t.Release(now + 0.03));
+            Assert.InRange(t.ReleaseVelocity, 1.1, 1.3); // 20 px per 15.6 ms on a 1082 px slide
+        }
+
+        [Fact]
+        public void APauseBeforeReleaseIsNotAFlick()
+        {
+            var t = Tracker();
+            double now = Drag(t, 0, -300, 0.1);
+            Assert.Equal(0, t.Release(now + 0.2));
+            Assert.Equal(0, t.ReleaseVelocity);
+        }
+
+        [Fact]
+        public void TheGlideStartsSlowerTheLongerTheHandHadStopped()
+        {
+            var a = Tracker();
+            var b = Tracker();
+            double end = Drag(a, 0, -0.6 * Travel, 0.3);
+            Drag(b, 0, -0.6 * Travel, 0.3);
+            a.Release(end);
+            b.Release(end + 0.06);
+            double va = (a.ProgressAt(end + 0.001) - a.ProgressAt(end)) / 0.001;
+            double vb = (b.ProgressAt(end + 0.061) - b.ProgressAt(end + 0.06)) / 0.001;
+            Assert.True(vb < va / 2);
+        }
+
+        [Fact]
         public void QuickTwitchShorterThanTheSwipeDistanceGoesBack()
         {
             var t = Tracker();

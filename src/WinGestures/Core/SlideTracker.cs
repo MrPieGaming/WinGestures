@@ -44,6 +44,13 @@ namespace WinGestures.Core
         public const double VelocityWindow = 0.05;
 
         /// <summary>
+        /// A pause this long (seconds) between the last movement and letting go of Back means the
+        /// hand had stopped. Shorter pauses are normal: a flick often stops just before the button
+        /// is released, so the speed of the last movement still counts.
+        /// </summary>
+        public const double StillAfter = 0.08;
+
+        /// <summary>
         /// The real desktop switch happens under the overlay when the slide passes this point, and
         /// is undone below <see cref="SwitchBackAt"/>, so Chromium-based apps stop being frozen on
         /// the larger part of the screen.
@@ -189,16 +196,17 @@ namespace WinGestures.Core
         public double Release(double time, bool cancel = false)
         {
             if (IsReleased) return Target;
-            AddSample(time, RawProgress);
             double raw = RawProgress;
-            double v = EstimateVelocity(time);
+            double pause;
+            double v = EstimateVelocity(time, out pause);
             ReleaseVelocity = v;
             bool flickForward = v >= SlideCurve.FlickSpeed && raw >= _minFlickProgress;
             bool flickBack = v <= -SlideCurve.FlickSpeed;
             bool commit = !cancel && HasTarget && (flickForward || (raw >= SlideCurve.CommitProgress && !flickBack));
             _releaseProgress = Shape(raw);
-            // The glide carries on at the hand's speed, except where the slide was stretching.
-            _releaseGlideVelocity = HasTarget && raw >= 0 && raw <= 1 ? v : 0;
+            // The glide carries on at the hand's speed (less if it had slowed to a stop just
+            // before release), except where the slide was stretching.
+            _releaseGlideVelocity = HasTarget && raw >= 0 && raw <= 1 ? v * Math.Max(0, 1 - pause / SlideCurve.StillAfter) : 0;
             _releaseTime = time;
             Target = commit ? 1 : 0;
             IsReleased = true;
@@ -228,15 +236,26 @@ namespace WinGestures.Core
             if (_sampleCount < MaxSamples) _sampleCount++;
         }
 
-        /// <summary>Least-squares slope of progress over the last <see cref="SlideCurve.VelocityWindow"/> seconds.</summary>
-        private double EstimateVelocity(double now)
+        /// <summary>
+        /// The speed of the last movement: the least-squares slope of progress over the last
+        /// <see cref="SlideCurve.VelocityWindow"/> seconds of movement (at least two samples).
+        /// Zero if the hand had been still for <see cref="SlideCurve.StillAfter"/> before release.
+        /// </summary>
+        private double EstimateVelocity(double releaseTime, out double pause)
         {
+            pause = 0;
+            if (_sampleCount < 2) return 0;
+            int newest = (_sampleNext - 1 + MaxSamples) % MaxSamples;
+            double last = _sampleTime[newest];
+            pause = Math.Max(0, releaseTime - last);
+            if (pause > SlideCurve.StillAfter) return 0;
             double n = 0, st = 0, sp = 0, stt = 0, stp = 0;
             for (int i = 0; i < _sampleCount; i++)
             {
                 int k = (_sampleNext - 1 - i + MaxSamples) % MaxSamples;
-                double t = _sampleTime[k] - now;
-                if (t < -SlideCurve.VelocityWindow) break;
+                double t = _sampleTime[k] - last;
+                if (t < -SlideCurve.VelocityWindow && n >= 2) break;
+                if (t < -SlideCurve.StillAfter) break;
                 double p = _sampleRaw[k];
                 n++;
                 st += t;
