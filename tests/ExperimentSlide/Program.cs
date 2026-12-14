@@ -564,7 +564,6 @@ namespace ExperimentSlide
             if (!_vd.Init(out problem)) { Log("internal desktop API unavailable: " + problem); return 1; }
             Guid first = _vd.CurrentId();
             Log("desktops: " + _vd.Count());
-            StartAnimator("C", 40, 420);
             Chord(VK_LWIN, VK_CONTROL, VK_RIGHT);
             if (!WaitUntil(() => _vd.CurrentId() != first, 5000)) { Log("could not go to the right-hand desktop"); return 1; }
             Pump(1000);
@@ -573,7 +572,9 @@ namespace ExperimentSlide
             IntPtr hD = FindTitle("WGX-D");
             Chord(VK_LWIN, VK_CONTROL, VK_LEFT);
             if (!WaitUntil(() => _vd.CurrentId() == first, 5000)) { Log("could not come back"); return 1; }
-            Pump(1500);
+            Pump(1000);
+            StartAnimator("C", 40, 420);
+            Pump(2500);
             IntPtr hC = FindTitle("WGX-C");
             Log("C=" + hC + " cloaked=" + Cloaked(hC) + ", D=" + hD + " cloaked=" + Cloaked(hD));
 
@@ -601,10 +602,12 @@ namespace ExperimentSlide
             Log("dwmapi ordinal 147 = " + fn);
             if (fn == IntPtr.Zero) return 1;
             var create = (SharedThumbFn)Marshal.GetDelegateForFunctionPointer(fn, typeof(SharedThumbFn));
-            var dests = new[] { new Rectangle(0, 0, 490, 340), new Rectangle(510, 0, 490, 340) };
-            var srcs = new[] { hC, hD };
-            var thumbs = new IntPtr[2];
-            for (int i = 0; i < 2; i++)
+            // D (other desktop) first, then C (current), then C again, then D again with flags 1 and 2.
+            var dests = new[] { new Rectangle(510, 0, 490, 340), new Rectangle(0, 0, 490, 340), new Rectangle(0, 350, 490, 340), new Rectangle(510, 350, 240, 170), new Rectangle(760, 350, 240, 170) };
+            var srcs = new[] { hD, hC, hC, hD, hD };
+            var flagsList = new uint[] { 0, 0, 0, 1, 2 };
+            var thumbs = new IntPtr[5];
+            for (int i = 0; i < srcs.Length; i++)
             {
                 if (srcs[i] == IntPtr.Zero) continue;
                 var p = new DWM_THUMBNAIL_PROPERTIES
@@ -617,8 +620,8 @@ namespace ExperimentSlide
                 };
                 IntPtr visual = IntPtr.Zero;
                 var sw0 = Stopwatch.StartNew();
-                hr = create(host.Handle, srcs[i], 0, ref p, dev, out visual, out thumbs[i]);
-                Log("DwmpCreateSharedThumbnailVisual(" + (i == 0 ? "C current" : "D other desktop") + ") hr=0x" + hr.ToString("X8") + " in " + sw0.Elapsed.TotalMilliseconds.ToString("F2") + " ms, visual=" + visual);
+                hr = create(host.Handle, srcs[i], flagsList[i], ref p, dev, out visual, out thumbs[i]);
+                Log("DwmpCreateSharedThumbnailVisual(#" + i + " " + (srcs[i] == hC ? "C current" : "D other desktop") + ", flags " + flagsList[i] + ", cloaked=" + Cloaked(srcs[i]) + ") hr=0x" + hr.ToString("X8") + " in " + sw0.Elapsed.TotalMilliseconds.ToString("F2") + " ms, visual=" + visual);
                 if (hr == 0 && visual != IntPtr.Zero)
                 {
                     int ahr = VSlot<DcAddVisual>(root, 16)(root, visual, 0, IntPtr.Zero);
@@ -634,8 +637,8 @@ namespace ExperimentSlide
             Bitmap b = Capture(rect);
             a.Save(Path.Combine(_out, "dcomp-t0.png"), ImageFormat.Png);
             b.Save(Path.Combine(_out, "dcomp-t1.png"), ImageFormat.Png);
-            Log("dcomp liveness: C(current) changed " + Diff(a, b, dests[0]).ToString("F3") + ", D(other desktop) changed " + Diff(a, b, dests[1]).ToString("F3")
-                + ", colours " + DistinctColours(b, dests[0]) + "/" + DistinctColours(b, dests[1]));
+            for (int i = 0; i < dests.Length; i++)
+                Log("dcomp liveness #" + i + " (" + (srcs[i] == hC ? "C current" : "D other desktop") + "): changed " + Diff(a, b, dests[i]).ToString("F3") + ", colours " + DistinctColours(b, dests[i]));
 
             // Move the whole tree: one property and one Commit per frame, however many thumbnails.
             var call = new Stopwatch();
@@ -661,7 +664,7 @@ namespace ExperimentSlide
             Pump(400);
             Bitmap moved = Capture(rect);
             moved.Save(Path.Combine(_out, "dcomp-moved-250.png"), ImageFormat.Png);
-            Log("after SetOffsetX(250): region 0..250 now background? changed " + Diff(b, moved, new Rectangle(0, 0, 240, 340)).ToString("F3"));
+            Log("after SetOffsetX(250): region 0..250 now background? changed " + Diff(b, moved, new Rectangle(0, 0, 240, 700)).ToString("F3"));
 
             host.Close();
             foreach (var pr in _procs) { try { if (!pr.HasExited) pr.Kill(); } catch { } }
