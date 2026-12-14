@@ -26,6 +26,12 @@ jobs:
           "prop=$prop" >> $env:GITHUB_OUTPUT
           "Version property: '$prop'"
 
+      - name: Experiment (temporary)
+        continue-on-error: true
+        run: |
+          C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -platform:x64 -r:System.Drawing.dll -out:exp.exe tests\Experiment\Experiment.cs
+          .\exp.exe
+
       - name: Build
         run: dotnet build WinGestures.sln -c Release ${{ steps.version.outputs.prop }}
 
