@@ -26,12 +26,6 @@ jobs:
           "prop=$prop" >> $env:GITHUB_OUTPUT
           "Version property: '$prop'"
 
-      - name: Experiment (temporary)
-        continue-on-error: true
-        run: |
-          C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -platform:x64 -out:exp.exe tests\Experiment\Experiment.cs
-          .\exp.exe
-
       - name: Build
         run: dotnet build WinGestures.sln -c Release ${{ steps.version.outputs.prop }}
 
@@ -54,6 +48,22 @@ jobs:
 
       - name: End-to-end test with synthetic input
         run: tests/WinGestures.E2E/bin/Release/net48/WinGestures.E2E.exe
+
+      # Again with direct desktop switching turned off, so the shortcut-key path stays tested.
+      - name: End-to-end test with shortcut keys (direct switching off)
+        shell: pwsh
+        run: |
+          Stop-Process -Id $env:WG_PID
+          Start-Sleep -Seconds 1
+          $ini = Join-Path $env:APPDATA 'WinGestures\settings.ini'
+          $text = (Get-Content $ini -Raw) -replace 'DirectSwitching=true', 'DirectSwitching=false'
+          Set-Content $ini $text -NoNewline
+          $exe = Resolve-Path 'src/WinGestures/bin/Release/net48/WinGestures.exe'
+          $p = Start-Process $exe -ArgumentList '--no-update-check' -PassThru
+          Start-Sleep -Seconds 8
+          "WG_PID=$($p.Id)" >> $env:GITHUB_ENV
+          tests/WinGestures.E2E/bin/Release/net48/WinGestures.E2E.exe
+          if ($LASTEXITCODE -ne 0) { throw "end-to-end test failed with shortcut keys" }
 
       - name: Check it is still running, then stop it
         if: always()
@@ -98,7 +108,21 @@ jobs:
 
           SHA-256: ``$hash``
           "@
-          gh release create '${{ github.ref_name }}' "$dir/WinGestures.exe" "$dir/WinGestures.exe.sha256" --title 'WinGestures ${{ github.ref_name }}' --notes $notes
+          $tag = '${{ github.ref_name }}'
+          $extra = @()
+          if ($tag.Contains('-')) {
+            # A pre-release (v1.1.0-beta.1): a test build. GitHub's "latest release" skips it, so
+            # installed copies never update to it on their own; a beta updates to the next release.
+            $extra = @('--prerelease')
+            $notes = @"
+          **Test build.** Download **WinGestures.exe** below and run it in place of your current copy. Installed copies don't update to test builds on their own; this one updates itself to the next regular release.
+
+          The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**.
+
+          SHA-256: ``$hash``
+          "@
+          }
+          gh release create $tag "$dir/WinGestures.exe" "$dir/WinGestures.exe.sha256" --title "WinGestures $tag" --notes $notes @extra
 
       # A real self-update against the latest published release: an old-versioned copy is
       # started with --update-now and must replace itself and restart as the new version.

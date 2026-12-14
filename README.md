@@ -3,8 +3,9 @@
 Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works with any mouse that has Back and Forward side buttons).
 
 - **Hold Back (lower thumb button) and swipe**
-  - **up**: Task View (Win+Tab)
-  - **left / right**: switch virtual desktop (Win+Ctrl+Arrow). By default swiping **left** goes to the desktop on the **right**, like macOS natural swiping.
+  - **up**: Task View
+  - **left / right**: switch virtual desktop. By default swiping **left** goes to the desktop on the **right**, like macOS natural swiping.
+  - Both go straight to Windows rather than as shortcut keys, so they work even while an app captures the keyboard, such as Parsec with *Immersive keyboard mode* or Remote Desktop (see [Direct desktop switching](#direct-desktop-switching)).
   - **down**: nothing
   - One action per press. The pointer stays where it is until you let go.
 - **Hold Forward (upper thumb button) and move to drag-scroll**
@@ -50,6 +51,7 @@ Right-click the tray icon:
 | **Start with Windows** | Starts WinGestures when you sign in (per-user, no admin needed). |
 | **Open log folder** | Opens `%APPDATA%\WinGestures\logs`. |
 | *WinGestures 1.0.2* | The version you are running (greyed out, for reference). |
+| **● Direct desktop switching: on / off / unavailable** | Green dot: swipes and Task View go straight to Windows. Grey dot: shortcut keys are used, either because the setting is off (click to open Settings) or because Windows didn't allow it (hover for the reason, click to try again). See [Direct desktop switching](#direct-desktop-switching). |
 | **Check for updates...** | Checks GitHub now. When a newer version is known, this item reads **Install update x.y.z...** in bold. |
 | **Exit** | Stops WinGestures. |
 
@@ -64,6 +66,7 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | Invert scroll direction | off | | On: moving the mouse down scrolls up. |
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
 | Invert desktop direction | off | | Off = natural (swipe left → desktop on the right). On: swipe left → desktop on the left. |
+| Switch desktops and open Task View directly | on | | *Experimental.* On: asks Windows directly, so it works while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab. |
 | Check for updates automatically | on | | Checks GitHub one minute after start, then once a day. |
 | Install updates automatically | on | | Installs a newer version by itself. Off: you get a notification and install with one click. |
 | Debug logging | off | | Writes button and gesture events to the log. Never logs keyboard input. |
@@ -88,6 +91,21 @@ To decide yourself, untick **Install updates automatically** in Settings: you th
 
 The exe has to be in a folder you can write to for this to work. If it isn't, WinGestures tells you and offers to open the release page.
 
+**Test builds.** New features that may not stay are first published as *pre-releases* with versions like `1.1.0-beta.1`. Installed copies never update to a pre-release on their own; you download one by hand to try it. A test build then updates itself to the next regular release (`1.1.0` or later), whether or not that release keeps the feature.
+
+## Direct desktop switching
+
+*Experimental, in test builds (1.1.0 betas).*
+
+Shortcut keys such as Win+Ctrl+Arrow and Win+Tab go to whichever app has the keyboard. Apps that capture the keyboard to forward it to another PC, such as **Parsec with Immersive keyboard mode** or Remote Desktop, would send them to that other PC. So WinGestures switches desktops and opens Task View without keys:
+
+- **Desktops**: through the same interface Windows uses for its own desktop switching. Focus moves to the new desktop exactly as with the keys, so typing doesn't keep going to Parsec after you swipe away.
+- **Task View**: through the shell command behind the taskbar's Task View button.
+
+Microsoft doesn't document the desktop interface and changes it between Windows versions. WinGestures recognises Windows 10, Windows 11 22H2/23H2 and Windows 11 24H2 or later, checks it against Windows' own record at start-up, and confirms every switch. If any of that fails (an unknown Windows build, or Explorer misbehaving), it **falls back to the shortcut keys**, shows a notification once, and the tray menu line turns grey with the reason. Everything still works then, just not while another app captures the keyboard. Click the grey line to try again, for example after Explorer restarts.
+
+Scrolling and Back/Forward clicks are unaffected: like your real scroll wheel and buttons, they go to the window under the pointer, so over a Parsec window they reach the remote PC.
+
 ## Troubleshooting
 
 **Nothing happens when I hold a thumb button.**
@@ -111,6 +129,9 @@ Tick **Invert desktop direction** in Settings.
 **Swiping does nothing.**
 You need more than one virtual desktop to switch (Win+Tab → New desktop). Swipe further, or lower **Swipe distance**.
 
+**Swipes go to the remote PC in Parsec or Remote Desktop.**
+Check the tray menu: **Direct desktop switching** should have a green dot. If it's grey, hover over it for the reason, or click it to try again. When it's grey, WinGestures uses shortcut keys, which an app that captures the keyboard receives instead of your PC.
+
 **A gesture fires when I just wanted to click.**
 Raise **Swipe distance** (Back) or **Dead zone** (Forward).
 
@@ -133,6 +154,7 @@ Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%
 - Everything WinGestures injects is tagged, and the hook ignores its own input.
 - While a gesture is held, WinGestures sends itself a tagged 1-pixel "heartbeat" move twice a second, which its hook swallows. If the hook stops seeing heartbeats (lock screen, hook removed by Windows), the gesture is cancelled and the hook is reinstalled, so scrolling can never run away.
 - The hook is reinstalled after resume from sleep and after unlocking. Key combinations are sent as one atomic press-and-release batch, so no modifier key can stay down.
+- Desktop switches go through Explorer's `IVirtualDesktopManagerInternal` (called through its vtable, only for interface IDs whose layout is known, and verified against the registry's record of the current desktop); Task View through `shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}`. Failures fall back to the shortcut keys.
 - Per-monitor DPI aware (v2): positions are physical pixels and distances are scaled by the DPI of the monitor where the gesture starts.
 
 The gesture and scroll logic (`src/WinGestures/Core`) has no Win32 code and is covered by unit tests. The Win32 parts are in `src/WinGestures/Native`, the tray app in `src/WinGestures/App`.

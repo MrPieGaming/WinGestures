@@ -28,6 +28,35 @@ namespace WinGestures.App
             get { return ReleaseInfo.Normalize(typeof(Updater).Assembly.GetName().Version); }
         }
 
+        /// <summary>Pre-release label of this build ("beta.1"), or null for a normal release.</summary>
+        public static string CurrentPrerelease
+        {
+            get
+            {
+                var attr = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                    typeof(Updater).Assembly, typeof(AssemblyInformationalVersionAttribute));
+                Version v;
+                string prerelease;
+                return attr != null && ReleaseInfo.TryParseVersion(attr.InformationalVersion, out v, out prerelease) ? prerelease : null;
+            }
+        }
+
+        /// <summary>The version as shown to the user, e.g. "1.1.0" or "1.1.0-beta.1".</summary>
+        public static string CurrentVersionText
+        {
+            get
+            {
+                string pre = CurrentPrerelease;
+                return CurrentVersion + (pre != null ? "-" + pre : "");
+            }
+        }
+
+        /// <summary>True when <paramref name="release"/> is newer than this build (a beta updates to its release).</summary>
+        public static bool IsNewerThanCurrent(ReleaseInfo release)
+        {
+            return release != null && ReleaseInfo.IsNewer(release.Version, CurrentVersion, CurrentPrerelease != null);
+        }
+
         public static string UpdateFolder { get { return Path.Combine(AppPaths.DataFolder, "update"); } }
 
         /// <summary>Path of the previous exe kept during an update; deleted on the next start.</summary>
@@ -118,7 +147,7 @@ namespace WinGestures.App
         /// renamed to .old (Windows allows renaming a running exe) and removed by the new version.
         /// On success the caller must exit right away.
         /// </summary>
-        public static void InstallAndRestart(string newExe, Version fromVersion)
+        public static void InstallAndRestart(string newExe, string fromVersion)
         {
             string current = Application.ExecutablePath;
             string old = OldExePath;

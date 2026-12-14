@@ -15,6 +15,7 @@ namespace WinGestures.Tests
                 DeadZone = 15,
                 InvertScroll = true,
                 InvertDesktopDirection = true,
+                DirectSwitching = false,
                 SwipeDistance = 90,
                 DebugLogging = true,
             };
@@ -39,6 +40,14 @@ namespace WinGestures.Tests
             Assert.Equal(150, r.ScrollSpeedPercent);
             Assert.Equal(20, r.DeadZone);
             Assert.DoesNotContain("MaxScrollSpeed", r.ToText());
+        }
+
+        [Fact]
+        public void DirectSwitchingIsOnByDefaultAndRoundTrips()
+        {
+            Assert.True(new GestureSettings().DirectSwitching);
+            Assert.True(GestureSettings.FromText("SettingsVersion=4\nDeadZone=10").DirectSwitching); // older file
+            Assert.False(GestureSettings.FromText(new GestureSettings { DirectSwitching = false }.ToText()).DirectSwitching);
         }
 
         [Fact]

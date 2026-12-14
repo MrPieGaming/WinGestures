@@ -46,13 +46,15 @@ namespace WinGestures.Core
             if (dto == null || string.IsNullOrEmpty(dto.TagName)) throw new FormatException("release has no tag");
 
             Version version;
+            string prerelease;
+            bool parsed = TryParseVersion(dto.TagName, out version, out prerelease);
             var info = new ReleaseInfo
             {
                 Tag = dto.TagName,
-                Version = TryParseVersion(dto.TagName, out version) ? version : null,
+                Version = parsed ? version : null,
                 PageUrl = dto.HtmlUrl,
                 NotesSha256 = FindSha256(dto.Body),
-                IsDraftOrPrerelease = dto.Draft || dto.Prerelease,
+                IsDraftOrPrerelease = dto.Draft || dto.Prerelease || prerelease != null,
             };
             foreach (var asset in dto.Assets ?? new List<AssetDto>())
             {
@@ -70,13 +72,37 @@ namespace WinGestures.Core
             return info;
         }
 
-        /// <summary>Parses "v1.2.3", "1.2" or "1.2.3.4" into a version with at least three parts.</summary>
+        /// <summary>
+        /// Parses "v1.2.3", "1.2", "1.2.3.4" or a pre-release such as "v1.2.3-beta.1" into a
+        /// version with at least three parts. The pre-release label is dropped; use
+        /// <see cref="TryParseVersion(string, out Version, out string)"/> to get it.
+        /// </summary>
         public static bool TryParseVersion(string text, out Version version)
         {
+            string prerelease;
+            return TryParseVersion(text, out version, out prerelease);
+        }
+
+        /// <summary>
+        /// Parses a version as above and returns its pre-release label ("beta.1" for
+        /// "1.2.3-beta.1"), or null for a normal release. Build metadata after '+' is ignored.
+        /// </summary>
+        public static bool TryParseVersion(string text, out Version version, out string prerelease)
+        {
             version = null;
+            prerelease = null;
             if (string.IsNullOrWhiteSpace(text)) return false;
             text = text.Trim();
             if (text[0] == 'v' || text[0] == 'V') text = text.Substring(1);
+            int plus = text.IndexOf('+');
+            if (plus >= 0) text = text.Substring(0, plus);
+            int dash = text.IndexOf('-');
+            if (dash >= 0)
+            {
+                prerelease = text.Substring(dash + 1);
+                text = text.Substring(0, dash);
+                if (prerelease.Length == 0) return false;
+            }
             Version v;
             if (!Version.TryParse(text, out v)) return false;
             version = new Version(v.Major, v.Minor, Math.Max(0, v.Build));
@@ -86,8 +112,18 @@ namespace WinGestures.Core
         /// <summary>True when <paramref name="latest"/> is newer than <paramref name="current"/> (major.minor.build only).</summary>
         public static bool IsNewer(Version latest, Version current)
         {
+            return IsNewer(latest, current, false);
+        }
+
+        /// <summary>
+        /// True when the release <paramref name="latest"/> is newer than the running version. A
+        /// pre-release (1.1.0-beta.1) comes before its release (1.1.0), so a beta updates to it.
+        /// </summary>
+        public static bool IsNewer(Version latest, Version current, bool currentIsPrerelease)
+        {
             if (latest == null || current == null) return false;
-            return Normalize(latest).CompareTo(Normalize(current)) > 0;
+            int c = Normalize(latest).CompareTo(Normalize(current));
+            return c > 0 || c == 0 && currentIsPrerelease;
         }
 
         public static Version Normalize(Version v)

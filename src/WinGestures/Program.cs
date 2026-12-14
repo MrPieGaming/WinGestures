@@ -37,7 +37,7 @@ namespace WinGestures
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => Logger.Error("unhandled exception", e.ExceptionObject as Exception);
 
                 bool firstRun = !File.Exists(AppPaths.SettingsFile);
-                Logger.Info("WinGestures " + Updater.CurrentVersion + " starting on " + Environment.OSVersion +
+                Logger.Info("WinGestures " + Updater.CurrentVersionText + " starting on " + Environment.OSVersion +
                     (Environment.Is64BitProcess ? " (64-bit)" : " (32-bit)"));
                 Updater.CleanUp();
                 if (StartupManager.IsEnabled) StartupManager.RefreshPath();

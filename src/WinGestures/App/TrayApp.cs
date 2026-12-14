@@ -1,8 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using SynchronizationContext = System.Threading.SynchronizationContext;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using WinGestures.Core;
@@ -21,6 +23,14 @@ namespace WinGestures.App
         private GestureSettings _settings;
         private SettingsForm _settingsForm;
         private bool _exiting;
+
+        // Direct desktop switching status (green dot = on)
+        private readonly ToolStripMenuItem _directItem;
+        private readonly Bitmap _dotOn = MakeDot(Color.FromArgb(46, 160, 67), true);
+        private readonly Bitmap _dotOff = MakeDot(Color.FromArgb(150, 150, 150), true);
+        private readonly SynchronizationContext _ui;
+        private DirectSwitchStatus _directStatus;
+        private bool _directRecheckRequested;
 
         // Updates
         private readonly StartupOptions _options;
@@ -51,12 +61,16 @@ namespace WinGestures.App
             menu.Items.Add(_startupItem);
             menu.Items.Add(new ToolStripMenuItem("Open log folder", null, (s, e) => OpenLogFolder()));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersion) { Enabled = false });
+            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersionText) { Enabled = false });
+            _directItem = new ToolStripMenuItem("Direct desktop switching: checking...", _dotOff, (s, e) => OnDirectItem());
+            menu.Items.Add(_directItem);
             _updateItem = new ToolStripMenuItem("Check for updates...", null, (s, e) => OnUpdateMenuItem());
             menu.Items.Add(_updateItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Exit", null, (s, e) => ExitApp()));
             menu.Opening += (s, e) => _startupItem.Checked = StartupManager.IsEnabled;
+            menu.ShowItemToolTips = true;
+            _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext(); // the menu created the Forms context
 
             _tray = new NotifyIcon { ContextMenuStrip = menu, Visible = false };
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
@@ -64,6 +78,7 @@ namespace WinGestures.App
             _tray.BalloonTipClosed += (s, e) => _balloonIsUpdate = false;
 
             _service = new GestureService(_settings);
+            _service.DirectSwitchingChanged += (status, notify) => _ui.Post(_ => OnDirectSwitchingChanged(status, notify), null);
             try
             {
                 _service.Start();
@@ -85,9 +100,9 @@ namespace WinGestures.App
 
             if (_options.UpdatedFrom != null)
             {
-                Logger.Info("updated from " + _options.UpdatedFrom + " to " + Updater.CurrentVersion);
+                Logger.Info("updated from " + _options.UpdatedFrom + " to " + Updater.CurrentVersionText);
                 _tray.ShowBalloonTip(5000, "WinGestures was updated",
-                    "Now running version " + Updater.CurrentVersion + " (was " + _options.UpdatedFrom + ").", ToolTipIcon.Info);
+                    "Now running version " + Updater.CurrentVersionText + " (was " + _options.UpdatedFrom + ").", ToolTipIcon.Info);
             }
             else if (firstRun)
             {
@@ -145,8 +160,8 @@ namespace WinGestures.App
             {
                 release = await Updater.GetLatestAsync();
                 _lastUpdateCheck = DateTime.UtcNow;
-                bool newer = release.IsInstallable && ReleaseInfo.IsNewer(release.Version, Updater.CurrentVersion);
-                Logger.Info("update check: latest release " + release.Tag + (newer ? ", newer than " + Updater.CurrentVersion : ", up to date"));
+                bool newer = release.IsInstallable && Updater.IsNewerThanCurrent(release);
+                Logger.Info("update check: latest release " + release.Tag + (newer ? ", newer than " + Updater.CurrentVersionText : ", up to date"));
                 _available = newer ? release : null;
             }
             catch (Exception ex)
@@ -164,7 +179,7 @@ namespace WinGestures.App
             if (_available == null)
             {
                 if (manual)
-                    MessageBox.Show("You have the latest version of WinGestures (" + Updater.CurrentVersion + ").", "WinGestures",
+                    MessageBox.Show("You have the latest version of WinGestures (" + Updater.CurrentVersionText + ").", "WinGestures",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -184,7 +199,7 @@ namespace WinGestures.App
         {
             if (_updateBusy) return;
             var answer = MessageBox.Show(
-                "WinGestures " + release.Version + " is available (you have " + Updater.CurrentVersion + ").\n\n" +
+                "WinGestures " + release.Version + " is available (you have " + Updater.CurrentVersionText + ").\n\n" +
                 "Yes: download and install it now. WinGestures restarts by itself.\n" +
                 "No: open the release page to see what changed.",
                 "WinGestures update", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
@@ -207,7 +222,7 @@ namespace WinGestures.App
                 for (int i = 0; i < 600 && _service.IsGestureActive; i++) await System.Threading.Tasks.Task.Delay(500);
 
                 Logger.Info("installing update " + release.Version);
-                Updater.InstallAndRestart(file, Updater.CurrentVersion);
+                Updater.InstallAndRestart(file, Updater.CurrentVersionText);
                 ExitApp();
             }
             catch (Exception ex)
@@ -304,6 +319,81 @@ namespace WinGestures.App
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             UpdateTrayState();
+        }
+
+        // ---------------- direct desktop switching ----------------
+
+        private void OnDirectSwitchingChanged(DirectSwitchStatus status, bool notify)
+        {
+            if (_exiting) return;
+            _directStatus = status;
+            switch (status.Mode)
+            {
+                case DirectSwitchMode.Active:
+                    _directItem.Text = "Direct desktop switching: on";
+                    _directItem.Image = _dotOn;
+                    _directItem.ToolTipText = "Desktop swipes and Task View go straight to Windows, so they also work while Parsec or Remote Desktop captures the keyboard.";
+                    break;
+                case DirectSwitchMode.Off:
+                    _directItem.Text = "Direct desktop switching: off";
+                    _directItem.Image = _dotOff;
+                    _directItem.ToolTipText = "Turned off in Settings: swipes send Win+Ctrl+Arrow and Win+Tab. Click to open Settings.";
+                    break;
+                default:
+                    _directItem.Text = "Direct desktop switching: unavailable";
+                    _directItem.Image = _dotOff;
+                    _directItem.ToolTipText = "Using shortcut keys instead, which Parsec or Remote Desktop can capture. Reason: " + status.Detail + ". Click to try again.";
+                    break;
+            }
+
+            if (_directRecheckRequested)
+            {
+                _directRecheckRequested = false;
+                if (status.Mode == DirectSwitchMode.Active)
+                    _tray.ShowBalloonTip(5000, "Direct desktop switching is on",
+                        "Desktop swipes and Task View now go straight to Windows.", ToolTipIcon.Info);
+                else if (status.Mode == DirectSwitchMode.Fallback)
+                    ShowFallbackBalloon(status);
+            }
+            else if (notify)
+            {
+                ShowFallbackBalloon(status);
+            }
+        }
+
+        private void ShowFallbackBalloon(DirectSwitchStatus status)
+        {
+            _balloonIsUpdate = false;
+            _tray.ShowBalloonTip(10000, "Desktop swipes switched to shortcut keys",
+                "Direct desktop switching isn't working (" + status.Detail + "). Swipes still work, but not while Parsec or Remote Desktop captures the keyboard.",
+                ToolTipIcon.Warning);
+        }
+
+        private void OnDirectItem()
+        {
+            if (_directStatus != null && _directStatus.Mode == DirectSwitchMode.Off)
+            {
+                ShowSettings();
+                return;
+            }
+            _directRecheckRequested = true;
+            _service.RecheckDirectSwitching();
+        }
+
+        /// <summary>A small filled circle for the status line, drawn for the menu's image size.</summary>
+        private static Bitmap MakeDot(Color color, bool filled)
+        {
+            var bmp = new Bitmap(16, 16);
+            using (var g = Graphics.FromImage(bmp))
+            using (var brush = new SolidBrush(color))
+            using (var pen = new Pen(ControlPaint.Dark(color, 0.1f), 1f))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var r = new RectangleF(3.5f, 3.5f, 9f, 9f);
+                if (filled) g.FillEllipse(brush, r);
+                g.DrawEllipse(pen, r);
+            }
+            return bmp;
         }
 
         private void UpdateTrayState()
@@ -439,6 +529,8 @@ namespace WinGestures.App
                 }
                 _iconOn.Dispose();
                 _iconOff.Dispose();
+                _dotOn.Dispose();
+                _dotOff.Dispose();
             }
             base.Dispose(disposing);
         }

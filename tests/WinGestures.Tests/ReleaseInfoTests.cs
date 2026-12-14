@@ -76,6 +76,8 @@ namespace WinGestures.Tests
         [InlineData("1.0.2", 1, 0, 2)]
         [InlineData("V2.1", 2, 1, 0)]
         [InlineData(" v1.2.3.4 ", 1, 2, 3)]
+        [InlineData("v1.1.0-beta.1", 1, 1, 0)]
+        [InlineData("1.1.0+abc123", 1, 1, 0)]
         public void ParsesVersions(string tag, int major, int minor, int build)
         {
             Version v;
@@ -88,6 +90,7 @@ namespace WinGestures.Tests
         [InlineData("latest")]
         [InlineData("v")]
         [InlineData(null)]
+        [InlineData("1.1.0-")]
         public void RejectsNonVersions(string tag)
         {
             Version v;
@@ -104,6 +107,37 @@ namespace WinGestures.Tests
         public void ComparesVersions(string latest, string current, bool newer)
         {
             Assert.Equal(newer, ReleaseInfo.IsNewer(Version.Parse(latest), Version.Parse(current)));
+        }
+
+        [Theory]
+        [InlineData("v1.1.0-beta.1", "beta.1")]
+        [InlineData("1.1.0-beta.1+abc123", "beta.1")]
+        [InlineData("1.1.0", null)]
+        [InlineData("1.1.0+abc123", null)]
+        public void ReadsPrereleaseLabel(string text, string label)
+        {
+            Version v;
+            string pre;
+            Assert.True(ReleaseInfo.TryParseVersion(text, out v, out pre));
+            Assert.Equal(label, pre);
+        }
+
+        [Theory]
+        [InlineData("1.1.0", "1.1.0", true, true)]    // a beta updates to its own release
+        [InlineData("1.1.0", "1.1.0", false, false)]  // the release does not update to itself
+        [InlineData("1.0.5", "1.1.0", true, false)]   // nor does a beta go back to an older release
+        [InlineData("1.2.0", "1.1.0", true, true)]
+        public void PrereleaseComesBeforeItsRelease(string latest, string current, bool currentIsPrerelease, bool newer)
+        {
+            Assert.Equal(newer, ReleaseInfo.IsNewer(Version.Parse(latest), Version.Parse(current), currentIsPrerelease));
+        }
+
+        [Fact]
+        public void PrereleaseTagIsNotInstallableEvenIfNotMarked()
+        {
+            var r = ReleaseInfo.Parse(Json.Replace(@"""tag_name"": ""v1.2.0""", @"""tag_name"": ""v1.1.0-beta.1"""));
+            Assert.Equal(new Version(1, 1, 0), r.Version);
+            Assert.False(r.IsInstallable);
         }
 
         [Fact]

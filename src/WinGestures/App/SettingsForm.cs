@@ -14,6 +14,7 @@ namespace WinGestures.App
         private readonly NumericUpDown _swipeDistance;
         private readonly CheckBox _invertScroll;
         private readonly CheckBox _invertDesktop;
+        private readonly CheckBox _directSwitching;
         private readonly CheckBox _debugLog;
         private readonly CheckBox _checkUpdates;
         private readonly CheckBox _autoInstall;
@@ -60,8 +61,10 @@ namespace WinGestures.App
             _swipeDistance = AddNumber(table, "Swipe distance (px)", GestureSettings.MinSwipeDistance, GestureSettings.MaxSwipeDistance, 5, 0,
                 "How far to move while holding Back before a swipe counts.");
             _invertDesktop = AddCheck(table, "Invert desktop direction (swipe left goes to the desktop on the left)");
+            _directSwitching = AddCheck(table, "Switch desktops and open Task View directly (experimental)");
+            AddHint(table, "Works even while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab.");
 
-            AddHeader(table, "Updates (version " + Updater.CurrentVersion + ")");
+            AddHeader(table, "Updates (version " + Updater.CurrentVersionText + ")");
             _checkUpdates = AddCheck(table, "Check for updates automatically (once a day, from GitHub)");
             _autoInstall = AddCheck(table, "Install updates automatically");
             _checkUpdates.CheckedChanged += (s, e) => _autoInstall.Enabled = _checkUpdates.Checked;
@@ -105,7 +108,7 @@ namespace WinGestures.App
                 number.ValueChanged += (s, e) => { number.Tag = number.Value; UpdateApplyButton(); };
                 number.TextChanged += (s, e) => UpdateApplyButton(); // while typing, before the value is committed
             }
-            foreach (var c in new[] { _invertScroll, _invertDesktop, _debugLog, _checkUpdates, _autoInstall })
+            foreach (var c in new[] { _invertScroll, _invertDesktop, _directSwitching, _debugLog, _checkUpdates, _autoInstall })
                 c.CheckedChanged += (s, e) => UpdateApplyButton();
             UpdateApplyButton();
         }
@@ -151,6 +154,7 @@ namespace WinGestures.App
             s.SwipeDistance = (int)PeekNumber(_swipeDistance);
             s.InvertScroll = _invertScroll.Checked;
             s.InvertDesktopDirection = _invertDesktop.Checked;
+            s.DirectSwitching = _directSwitching.Checked;
             s.DebugLogging = _debugLog.Checked;
             s.CheckForUpdates = _checkUpdates.Checked;
             s.InstallUpdatesAutomatically = _autoInstall.Checked;
@@ -176,6 +180,7 @@ namespace WinGestures.App
             _swipeDistance.Value = s.SwipeDistance;
             _invertScroll.Checked = s.InvertScroll;
             _invertDesktop.Checked = s.InvertDesktopDirection;
+            _directSwitching.Checked = s.DirectSwitching;
             _debugLog.Checked = s.DebugLogging;
             _checkUpdates.Checked = s.CheckForUpdates;
             _autoInstall.Checked = s.InstallUpdatesAutomatically;
@@ -192,6 +197,7 @@ namespace WinGestures.App
             s.SwipeDistance = (int)_swipeDistance.Value;
             s.InvertScroll = _invertScroll.Checked;
             s.InvertDesktopDirection = _invertDesktop.Checked;
+            s.DirectSwitching = _directSwitching.Checked;
             s.DebugLogging = _debugLog.Checked;
             s.CheckForUpdates = _checkUpdates.Checked;
             s.InstallUpdatesAutomatically = _autoInstall.Checked;
@@ -229,6 +235,12 @@ namespace WinGestures.App
             table.Controls.Add(number, 1, table.RowCount);
             table.RowCount++;
 
+            AddHint(table, help);
+            return number;
+        }
+
+        private static void AddHint(TableLayoutPanel table, string help)
+        {
             var hint = new Label
             {
                 Text = help,
@@ -240,7 +252,6 @@ namespace WinGestures.App
             table.Controls.Add(hint, 0, table.RowCount);
             table.SetColumnSpan(hint, 2);
             table.RowCount++;
-            return number;
         }
 
         private static CheckBox AddCheck(TableLayoutPanel table, string text)

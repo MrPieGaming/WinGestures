@@ -2,9 +2,11 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Microsoft.Win32;
 
 namespace WinGestures.E2E
 {
@@ -33,6 +35,7 @@ namespace WinGestures.E2E
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
         private static HookProc _mouseProc, _keyProc;
         private static int _failures;
+        private static bool _direct; // WinGestures switches desktops / opens Task View without keys
 
         private static int Main()
         {
@@ -123,35 +126,157 @@ namespace WinGestures.E2E
 
         private static void SwipeLeftThenRight()
         {
-            Console.WriteLine("== Hold Back, swipe left -> Win+Ctrl+Right (natural direction)");
+            _direct = DirectSwitchingFromLog();
+            Console.WriteLine("== WinGestures log: direct desktop switching " + (_direct ? "available" : "unavailable, shortcut keys in use"));
+
+            // A second desktop to swipe to: Win+Ctrl+D adds one on the right (and goes there),
+            // Win+Ctrl+Left comes back. These are this program's own keys, not WinGestures'.
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, VK_D);
+            Thread.Sleep(1500);
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, (ushort)VK_LEFT);
+            Thread.Sleep(1500);
+            int start = DesktopIndex();
+            Console.WriteLine("   desktops: " + DesktopCount() + ", current #" + start);
+            Check(start == 0 && DesktopCount() >= 2, "a second desktop exists to the right of the current one");
+
+            Console.WriteLine("== Hold Back, swipe left -> the desktop on the right (natural direction)");
             Swipe(-20, 0);
             var e = Drain();
-            CheckChord(e, VK_RIGHT, "Win+Ctrl+Right");
+            if (_direct) CheckNoKeys(e, "no shortcut keys were sent (switched directly)");
+            else CheckChord(e, VK_RIGHT, "Win+Ctrl+Right");
+            Check(WaitForDesktop(start + 1), "Windows is on the desktop to the right (#" + DesktopIndex() + ")");
             Check(!e.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Back click after a swipe");
             Thread.Sleep(800);
 
-            Console.WriteLine("== Hold Back, swipe right -> Win+Ctrl+Left");
+            Console.WriteLine("== Hold Back, swipe right -> back to the desktop on the left");
             Swipe(20, 0);
             e = Drain();
-            CheckChord(e, VK_LEFT, "Win+Ctrl+Left");
+            if (_direct) CheckNoKeys(e, "no shortcut keys were sent (switched directly)");
+            else CheckChord(e, VK_LEFT, "Win+Ctrl+Left");
+            Check(WaitForDesktop(start), "Windows is back on the first desktop (#" + DesktopIndex() + ")");
+            Thread.Sleep(800);
+
+            Console.WriteLine("== Hold Back, swipe right on the first desktop -> nothing (no desktop there)");
+            Swipe(20, 0);
+            e = Drain();
+            if (_direct) CheckNoKeys(e, "no shortcut keys were sent");
+            Check(WaitForDesktop(start), "still on the first desktop");
             Thread.Sleep(800);
         }
 
         private static void SwipeUp()
         {
-            Console.WriteLine("== Hold Back, swipe up -> Win+Tab (Task View)");
+            Console.WriteLine("== Hold Back, swipe up -> Task View" + (_direct ? " (opened directly)" : " (Win+Tab)"));
             Swipe(0, -20);
             var e = Drain();
-            CheckChord(e, VK_TAB, "Win+Tab");
-            Thread.Sleep(1200);
+            if (_direct) CheckNoKeys(e, "no shortcut keys were sent (opened directly)");
+            else CheckChord(e, VK_TAB, "Win+Tab");
+            string fg = WaitForExplorerForeground();
+            Check(fg != null, "Task View opened (Explorer took the foreground: " + (fg ?? "no") + ")");
+            Thread.Sleep(800);
             Key(VK_ESCAPE); // close Task View
-            Thread.Sleep(500);
+            Thread.Sleep(800);
 
             Console.WriteLine("== Hold Back, swipe down -> nothing, and no click");
             Swipe(0, 20);
             e = Drain();
             Check(!e.Any(x => x.Keyboard), "no keys were sent");
             Check(!e.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Back click");
+
+            // Tidy up: remove the extra desktop.
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, (ushort)VK_RIGHT);
+            Thread.Sleep(1200);
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, VK_F4);
+            Thread.Sleep(1200);
+        }
+
+        private static void CheckNoKeys(List<Seen> e, string what)
+        {
+            var keys = e.Where(x => x.Keyboard).ToList();
+            if (keys.Count > 0) Console.WriteLine("   keys: " + string.Join(" ", keys.Select(k => (k.Up ? "-" : "+") + k.Data.ToString("X2"))));
+            Check(keys.Count == 0, what);
+        }
+
+        /// <summary>Reads WinGestures' log to learn whether it switches desktops directly.</summary>
+        private static bool DirectSwitchingFromLog()
+        {
+            string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinGestures", "logs", "WinGestures.log");
+            try
+            {
+                using (var f = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(f))
+                {
+                    string text = r.ReadToEnd();
+                    int on = text.LastIndexOf("direct desktop switching available", StringComparison.Ordinal);
+                    int off = Math.Max(text.LastIndexOf("direct desktop switching unavailable", StringComparison.Ordinal),
+                        text.LastIndexOf("direct desktop switching off", StringComparison.Ordinal));
+                    return on >= 0 && on > off;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("   (could not read the WinGestures log: " + ex.Message + ")");
+                return false;
+            }
+        }
+
+        private const string VirtualDesktopsKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops";
+
+        private static List<Guid> DesktopIds()
+        {
+            var list = new List<Guid>();
+            var all = Registry.GetValue(VirtualDesktopsKey, "VirtualDesktopIDs", null) as byte[];
+            if (all == null) return list;
+            for (int i = 0; i + 16 <= all.Length; i += 16)
+            {
+                var b = new byte[16];
+                Array.Copy(all, i, b, 0, 16);
+                list.Add(new Guid(b));
+            }
+            return list;
+        }
+
+        private static int DesktopCount() { return DesktopIds().Count; }
+
+        /// <summary>Index of the current desktop, from Explorer's own record; -1 if unknown.</summary>
+        private static int DesktopIndex()
+        {
+            var cur = Registry.GetValue(VirtualDesktopsKey, "CurrentVirtualDesktop", null) as byte[];
+            if (cur == null || cur.Length != 16) return -1;
+            return DesktopIds().IndexOf(new Guid(cur));
+        }
+
+        private static bool WaitForDesktop(int index)
+        {
+            for (int i = 0; i < 30; i++)
+            {
+                if (DesktopIndex() == index) return true;
+                Thread.Sleep(50);
+            }
+            return false;
+        }
+
+        /// <summary>Waits for a window of Explorer to take the foreground; returns its class name.</summary>
+        private static string WaitForExplorerForeground()
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                IntPtr h = GetForegroundWindow();
+                uint pid;
+                GetWindowThreadProcessId(h, out pid);
+                try
+                {
+                    if (h != IntPtr.Zero && Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var sb = new System.Text.StringBuilder(256);
+                        GetClassName(h, sb, 256);
+                        return sb.ToString();
+                    }
+                }
+                catch (ArgumentException) { }
+                Thread.Sleep(50);
+            }
+            return null;
         }
 
         private static void Swipe(int stepX, int stepY)
@@ -225,6 +350,22 @@ namespace WinGestures.E2E
             Send(i);
         }
 
+        private static void KeyChord(params ushort[] vks)
+        {
+            var inputs = new INPUT[vks.Length * 2];
+            for (int i = 0; i < vks.Length; i++)
+            {
+                var down = new INPUT { type = 1 };
+                down.u.ki.wVk = vks[i];
+                if (vks[i] == (ushort)VK_LWIN || vks[i] == (ushort)VK_LEFT || vks[i] == (ushort)VK_RIGHT) down.u.ki.dwFlags = 1; // extended
+                var up = down;
+                up.u.ki.dwFlags |= 2;
+                inputs[i] = down;
+                inputs[inputs.Length - 1 - i] = up;
+            }
+            Send(inputs);
+        }
+
         private static void Key(ushort vk)
         {
             var down = new INPUT { type = 1 };
@@ -293,7 +434,7 @@ namespace WinGestures.E2E
         private const int WM_MOUSEMOVE = 0x200, WM_MOUSEWHEEL = 0x20A, WM_XBUTTONDOWN = 0x20B, WM_XBUTTONUP = 0x20C;
         private const uint MOUSEEVENTF_MOVE = 1, MOUSEEVENTF_XDOWN = 0x80, MOUSEEVENTF_XUP = 0x100;
         private const uint VK_TAB = 0x09, VK_LEFT = 0x25, VK_RIGHT = 0x27, VK_LWIN = 0x5B, VK_LCONTROL = 0xA2;
-        private const ushort VK_ESCAPE = 0x1B;
+        private const ushort VK_ESCAPE = 0x1B, VK_D = 0x44, VK_F4 = 0x73;
 
         private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -318,5 +459,8 @@ namespace WinGestures.E2E
         [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] private static extern int GetSystemMetrics(int i);
         [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     }
 }
