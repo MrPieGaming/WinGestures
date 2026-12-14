@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -25,6 +25,12 @@ jobs:
           if ('${{ github.ref }}' -like 'refs/tags/v*') { $prop = '-p:Version=' + '${{ github.ref_name }}'.TrimStart('v') }
           "prop=$prop" >> $env:GITHUB_OUTPUT
           "Version property: '$prop'"
+
+      - name: Experiment (temporary)
+        continue-on-error: true
+        run: |
+          C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe -nologo -platform:x64 -out:exp.exe tests\Experiment\Experiment.cs
+          .\exp.exe
 
       - name: Build
         run: dotnet build WinGestures.sln -c Release ${{ steps.version.outputs.prop }}
