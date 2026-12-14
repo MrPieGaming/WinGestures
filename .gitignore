@@ -475,3 +475,6 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+
+# The end-to-end test project (matched by *.e2e above)
+!/tests/WinGestures.E2E/
