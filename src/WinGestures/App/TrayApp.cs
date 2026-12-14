@@ -71,9 +71,10 @@ namespace WinGestures.App
             menu.Items.Add(_startupItem);
             menu.Items.Add(new ToolStripMenuItem("Open log folder", null, (s, e) => OpenLogFolder()));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersionText) { Enabled = false });
             _directItem = new StatusLineItem("Direct desktop switching: checking...", _dotOff);
-            menu.Items.Add(_directItem);
+            menu.Items.Add(_directItem); // a section of its own: status only
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersionText) { Enabled = false });
             menu.ItemClicked += (s, e) => _statusLineClicked = e.ClickedItem == _directItem;
             menu.Closing += (s, e) =>
             {
@@ -382,8 +383,12 @@ namespace WinGestures.App
             using (var pen = new Pen(rim, 1f))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                var r = new RectangleF(4.5f, 4.5f, 7f, 7f);
+                // 3.5 px across, centred in the 16 px image slot. At this size a rim would
+                // swallow the colour, so it is only drawn as a soft edge.
+                var r = new RectangleF(6.25f, 6.25f, 3.5f, 3.5f);
                 g.FillEllipse(brush, r);
+                pen.Color = Color.FromArgb(110, rim);
+                pen.Width = 0.5f;
                 g.DrawEllipse(pen, r);
             }
             return bmp;
