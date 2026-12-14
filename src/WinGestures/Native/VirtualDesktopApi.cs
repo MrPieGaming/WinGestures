@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using Microsoft.Win32;
+using WinGestures.Core;
 
 namespace WinGestures.Native
 {
@@ -317,29 +318,59 @@ namespace WinGestures.Native
         }
     }
 
-    /// <summary>Opens Task View without keys, through the shell command behind the taskbar button.</summary>
+    /// <summary>
+    /// Opens Task View without keys via the shell folder behind the taskbar button.
+    /// ShellExecute of that folder must run on an STA thread (MSDN): the gesture worker is MTA
+    /// for the desktop COM API, so a short-lived STA thread does the launch.
+    /// </summary>
     internal static class TaskViewLauncher
     {
-        private const string TaskViewCommand = "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}";
-
         public static bool TryOpen(out string problem)
         {
-            try
+            string threadProblem = null;
+            bool ok = false;
+            var done = new ManualResetEvent(false);
+            var thread = new Thread(() =>
             {
-                long code = NativeMethods.ShellExecute(IntPtr.Zero, null, TaskViewCommand, null, null, NativeMethods.SW_SHOWNORMAL).ToInt64();
-                if (code > 32)
+                try
                 {
-                    problem = null;
-                    return true;
+                    long code = NativeMethods.ShellExecute(
+                        IntPtr.Zero,
+                        "open",
+                        TaskViewLaunch.ShellFolder,
+                        null,
+                        null,
+                        NativeMethods.SW_SHOWNORMAL).ToInt64();
+                    if (code > 32)
+                    {
+                        ok = true;
+                        threadProblem = null;
+                    }
+                    else
+                    {
+                        threadProblem = "the Task View command failed (code " + code + ")";
+                    }
                 }
-                problem = "the Task View command failed (code " + code + ")";
-                return false;
-            }
-            catch (Exception ex)
+                catch (Exception ex)
+                {
+                    threadProblem = ex.GetType().Name + ": " + ex.Message;
+                }
+                finally
+                {
+                    done.Set();
+                }
+            });
+            thread.Name = "WinGestures Task View";
+            thread.IsBackground = true;
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            if (!done.WaitOne(5000))
             {
-                problem = ex.GetType().Name + ": " + ex.Message;
+                problem = "opening Task View timed out";
                 return false;
             }
+            problem = threadProblem;
+            return ok;
         }
     }
 }

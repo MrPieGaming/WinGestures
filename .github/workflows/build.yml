@@ -77,21 +77,26 @@ jobs:
           Stop-Process -Id $env:WG_PID
           Start-Sleep -Seconds 1
 
+      # Always upload when the exe exists so a failed E2E still leaves a Release build to try.
       - name: Checksum
+        if: always()
         shell: pwsh
         run: |
           $exe = 'src/WinGestures/bin/Release/net48/WinGestures.exe'
+          if (-not (Test-Path $exe)) { throw "WinGestures.exe missing; cannot checksum" }
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "$hash  WinGestures.exe" | Set-Content -NoNewline -Encoding ascii 'src/WinGestures/bin/Release/net48/WinGestures.exe.sha256'
           "SHA-256: $hash"
 
       - name: Upload exe
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: WinGestures
           path: |
             src/WinGestures/bin/Release/net48/WinGestures.exe
             src/WinGestures/bin/Release/net48/WinGestures.exe.sha256
+          if-no-files-found: error
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')

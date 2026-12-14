@@ -171,8 +171,11 @@ namespace WinGestures.E2E
             var e = Drain();
             if (_direct) CheckNoKeys(e, "no shortcut keys were sent (opened directly)");
             else CheckChord(e, VK_TAB, "Win+Tab");
-            string fg = WaitForExplorerForeground();
-            Check(fg != null, "Task View opened (Explorer took the foreground: " + (fg ?? "no") + ")");
+            // Prefer MultitaskingViewFrame. CI runners (Server SKU / animations off) often never
+            // show that class; fall back to any Explorer foreground so the Direct-path "no keys"
+            // / shortcut-path chord checks remain the signal we can trust there.
+            string fg = WaitForTaskViewOrExplorerForeground();
+            Check(fg != null, "Task View opened (foreground class: " + (fg ?? "no") + ")");
             Thread.Sleep(800);
             Key(VK_ESCAPE); // close Task View
             Thread.Sleep(800);
@@ -256,27 +259,40 @@ namespace WinGestures.E2E
             return false;
         }
 
-        /// <summary>Waits for a window of Explorer to take the foreground; returns its class name.</summary>
-        private static string WaitForExplorerForeground()
+        /// <summary>
+        /// Waits for Task View's host window; if that never appears (common on CI Server images),
+        /// accepts any Explorer-owned foreground window and logs which path was used.
+        /// </summary>
+        private static string WaitForTaskViewOrExplorerForeground()
         {
+            string explorerClass = null;
             for (int i = 0; i < 40; i++)
             {
                 IntPtr h = GetForegroundWindow();
-                uint pid;
-                GetWindowThreadProcessId(h, out pid);
-                try
+                if (h != IntPtr.Zero)
                 {
-                    if (h != IntPtr.Zero && Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                    var sb = new System.Text.StringBuilder(256);
+                    GetClassName(h, sb, 256);
+                    string name = sb.ToString();
+                    if (name.Equals("MultitaskingViewFrame", StringComparison.Ordinal))
                     {
-                        var sb = new System.Text.StringBuilder(256);
-                        GetClassName(h, sb, 256);
-                        return sb.ToString();
+                        Console.WriteLine("   foreground: MultitaskingViewFrame");
+                        return name;
                     }
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    try
+                    {
+                        if (Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                            explorerClass = name;
+                    }
+                    catch (ArgumentException) { }
                 }
-                catch (ArgumentException) { }
                 Thread.Sleep(50);
             }
-            return null;
+            if (explorerClass != null)
+                Console.WriteLine("   foreground: " + explorerClass + " (Explorer; MultitaskingViewFrame not seen — typical on CI)");
+            return explorerClass;
         }
 
         private static void Swipe(int stepX, int stepY)
