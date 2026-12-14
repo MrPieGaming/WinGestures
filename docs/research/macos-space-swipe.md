@@ -37,8 +37,9 @@ How each claim is marked:
   about two extra screens per frame, only during the gesture.
 - **After the user's answers (section 8):**
   - Wallpaper Engine's wallpaper is live in a thumbnail of `Progman` on the user's PC, so nothing needs caching.
-  - Chromium apps are the only content that cannot be live on both desktops at once by default. An opt-in setting that
-    turns off Chromium's occlusion detection makes everything live for the whole slide.
+  - Chromium apps are the only content that cannot be live on both desktops at once. The only ways to change that are
+    a browser policy or per-app flags, and the user rejected both (8.4). Default plan: make the real switch at the
+    halfway point, so frozen Chromium content is only ever on the smaller part of the screen.
   - The first version should use the public thumbnail API. The undocumented route is a spike for later, only if the
     public route stutters.
 
@@ -487,6 +488,47 @@ every frame.
   argument or flag the call expects. It decides whether route A is usable.
 - **Recommendation:** build the first version on route B, measure it on the user's PC with their real window count,
   and do the spike only if route B stutters. Route B stays the fallback either way.
+
+### 8.4 Options without a browser policy or per-app flags
+
+The user rejected both options in 8.2:
+
+- the policy, because browsers then show "managed by your organization";
+- the shortcut flags, as too much work for an average user.
+
+Remaining options:
+
+1. **The `CHROME_HEADLESS` environment variable: tested, does not work.** [source: `ui/aura/native_window_occlusion_tracker.cc`]
+   - **What the code does:** Chromium turns native occlusion tracking off when this variable is set, unless a test-only
+     feature is enabled. It reads the variable once, when the app starts. The code comment says it exists for
+     chromedriver.
+   - **What WinGestures would do:** set it once per user under `HKCU\Environment`. That needs no admin rights, shows
+     no banner, and edits no shortcuts. It would cover Chrome, Edge and every Electron app (Discord, VS Code, Spotify),
+     because they all share this code [inferred for Electron].
+   - **Catches:**
+     - Apps only see it after they restart.
+     - It is an unofficial switch that Chromium could change.
+     - Chromium also reads it elsewhere to mean "running unattended", for example in crash reporting [from memory,
+       not verified]. Its other side effects are unknown and need checking app by app.
+   - **CI result [verified]:** it does **not** help.
+     - In [run 49391969684](macos-space-swipe/ci-run-49391969684-chrome-headless-log.txt), an Edge 158 started with
+       only `CHROME_HEADLESS=1` and no flags stayed frozen on the other desktop (0.000 changed), exactly like a normal
+       Edge.
+     - The variable only turns off an "always track" mode. The normal occlusion check, including the "on another
+       desktop" rule, still runs.
+     - No policy-free, flag-free way to keep Chromium drawing on a hidden desktop was found. The chrome://flags entry
+       for it also appears to be gone from current Chromium (`flag-metadata.json` has no entry) [source, partly
+       checked].
+2. **Switch halfway, with no setting at all.** Make the real switch when the slide passes 50%.
+   - Before that point, the outgoing desktop covers most of the screen and is fully live. Only the incoming Chromium
+     windows, on the smaller part of the screen, show their old frame.
+   - After it, the incoming desktop is live within about 70 ms (W4), and only the outgoing Chromium windows freeze, on
+     a frame a few hundred ms old, while they slide off.
+   - Frozen Chromium content is therefore always on the smaller part of the screen.
+   - Focus moves at the halfway point. A cancel after it costs a switch back.
+   - This is the best result available with no configuration at all [inferred].
+3. **Pinning windows** (8.2, option 3) stays rejected. It changes real windows and leaves them pinned if WinGestures
+   crashes.
 
 ## Sources
 
