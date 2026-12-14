@@ -1,0 +1,24 @@
+
+A->B switch at 7.800 s: 26 frames
+  from first motion: 50% at 167 ms, 90% at 367 ms, 99% at 633 ms; peak speed 5.7 screens/s at 133 ms (p=0.39)
+  after peak speed: spring response 0.107 s, damping 3.56, start speed -8.7/s (rms 0.0071); exponential tau 0.126 s (rms 0.0089)
+  whole motion as a Bezier: 755 ms, cubic-bezier(0.41, 0.19, 0.04, 1.00) (rms 0.0096)
+
+B->A switch at 9.933 s: 24 frames
+  from first motion: 50% at 133 ms, 90% at 367 ms, 99% at 567 ms; peak speed 5.1 screens/s at 133 ms (p=0.50)
+  after peak speed: spring response 0.844 s, damping 0.94, start speed 3.6/s (rms 0.0019); exponential tau 0.129 s (rms 0.0059)
+  whole motion as a Bezier: 727 ms, cubic-bezier(0.36, 0.27, 0.08, 1.00) (rms 0.0058)
+
+A->B switch at 11.300 s: 21 frames
+  from first motion: 50% at 133 ms, 90% at 333 ms, 99% at 533 ms; peak speed 5.3 screens/s at 100 ms (p=0.48)
+  after peak speed: spring response 1.247 s, damping 1.05, start speed 4.0/s (rms 0.0025); exponential tau 0.124 s (rms 0.0062)
+  whole motion as a Bezier: 660 ms, cubic-bezier(0.29, 0.29, 0.09, 1.00) (rms 0.0045)
+
+B->A switch at 12.833 s: 20 frames
+  from first motion: 50% at 133 ms, 90% at 333 ms, 99% at 533 ms; peak speed 5.6 screens/s at 67 ms (p=0.27)
+  after peak speed: spring response 1.678 s, damping 1.21, start speed 5.5/s (rms 0.0022); exponential tau 0.126 s (rms 0.0087)
+  whole motion as a Bezier: 694 ms, cubic-bezier(0.32, -0.00, 0.05, 1.03) (rms 0.0109)
+
+slow drags (221 frames before 7.8 s): slide = 0.00391 per hand px (r = 0.74)
+  = 1.11 screens per full trackpad width (trackpad 285 px wide in the reference frame)
+plot written to results/2026-12-14-trackpad-switches.png

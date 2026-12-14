@@ -558,7 +558,7 @@ how it responds to the hand. Frozen Chromium content mid-slide is accepted.
   
   These are tuned by eye, not copied from macOS.
 
-So the exact curve has to be **measured**. 
+So the exact curve has to be **measured**; 9.4 has the measurement from the user's MacBook.
 
 ### 9.2 Measuring it: a tool, already checked
 
@@ -604,6 +604,59 @@ The overlay from section 3 can play any curve exactly, at any refresh rate:
 - **Size:** about 100 extra lines beyond section 4's estimate for `SlideCurve`, its tests and the CSV fixtures. A
   version with only the one-shot fixed animation (no tracking or cancel) would be about 700 lines in total, tests
   included [inferred].
+
+### 9.4 Measured on the user's MacBook (14 December 2026)
+
+**Recording.** The user filmed their MacBook with an iPhone: handheld, 1080×1920, HDR, 30 fps, 14.7 s, trackpad swipes
+between two Spaces. It holds about 6 s of slow back-and-forth drags and four quick complete switches. It has no
+Ctrl+arrow switches.
+
+**Where the video is.** The video is kept **outside the repository**, at
+`Documents\coding_projects\WinGestures-research-data\macos-space-swipe\`, because it is large and the iPhone file
+carries GPS location tags. Only the measurements are committed.
+
+**Method.** [verified pipeline; scripts in [`measure/`](macos-space-swipe/measure/README.md)]
+1. Every frame was registered to one reference frame with features on the keyboard, which is rigid with the screen
+   (at least 468 RANSAC inliers per frame). The screen was then cut out, so the phone's movement drops out.
+2. Each frame's column profile was contrast-normalised, so the phone's auto-exposure drops out.
+3. The slide position was solved for the whole clip at once, as the cheapest smooth path, with each frame's motion
+   blur modelled (up to about 80 px at 30 fps).
+4. The noise floor is about 0.005 of a screen (2–3 px of the 492-px profile).
+
+Per-frame data: [`results/2026-12-14-progress-per-frame.csv`](macos-space-swipe/measure/results/2026-12-14-progress-per-frame.csv).
+Fits: [`results/2026-12-14-fit-output.txt`](macos-space-swipe/measure/results/2026-12-14-fit-output.txt).
+Plot: [`results/2026-12-14-trackpad-switches.png`](macos-space-swipe/measure/results/2026-12-14-trackpad-switches.png).
+
+**Results** [measured, one MacBook, 30 fps; ±1 frame = ±33 ms in timing]:
+
+| What | Value |
+|---|---|
+| Tracking while the fingers are down | The slide follows the hand with no lag visible at 30 fps. It starts and stops in the same frame as the hand, and a still hand holds the slide still mid-way (6.3–6.7 s, held at 12%). Nothing snaps while the fingers are down. |
+| Slide per finger travel | About 0.006 of a screen per reference pixel of hand movement, roughly **1.1–1.8 screens per full trackpad width**. This is low confidence: the hand position is the centroid of skin-coloured pixels. |
+| A quick flick, from first motion | 50% at 133–167 ms, 90% at 333–367 ms, 99% at 533–633 ms. Visually finished in about **0.55–0.65 s**, total motion about 0.7 s. This is consistent with annoynt's ~0.75–0.9 s for a full slide. |
+| Peak speed in a flick | 5.1–5.7 screens/s, reached at 25–50% of the way (67–133 ms). |
+| **After release: exponential settle** | From about half-way on, the remaining distance shrinks to **0.77 of itself every 33 ms**, steady to ±0.03 across all four switches from 35% left down to the noise floor. That is a pure exponential with **τ ≈ 0.127 s** (0.124–0.129 s per switch), with **no overshoot or bounce**. A spring with a bounce, or even critical damping, would change the per-frame ratio over time; it does not. |
+| Whole flick as one fixed curve (for a one-shot animation) | About **700 ms**, close to `cubic-bezier(0.35, 0.2, 0.07, 1.0)` (fits: 660–755 ms, rms 0.005–0.011). |
+| Gap between the Spaces | About 5.7% of the screen width (28 of 492 px). This is less certain, because the measurement excludes a band at each edge. |
+| Not measurable from this video | The Ctrl+arrow animation (not recorded), the rubber band at the last Space (not recorded), and whether the outgoing Space dims (the phone's auto-exposure hides it). |
+
+**What this means for WinGestures** [inferred]:
+
+- **While Back is held:** move the slide 1:1 with the mouse, with no smoothing, so it has no lag. Default travel:
+  one full desktop for about 3× the existing *Swipe distance* (section 8), to tune by feel.
+- **On release:** the slide goes to the target (next desktop, or back), closing the remaining distance exponentially
+  with τ = 0.127 s:
+  - per frame, `p += (target − p) · (1 − exp(−dt / 0.127))`, with `dt` the real time since the last frame;
+  - this is identical at 60, 144 or mixed refresh rates;
+  - stop and hand off when less than half a pixel is left.
+  
+  This is simpler than a spring and matches the measurement better.
+- **Commit rule:** commit if the slide is past the halfway point or the release speed is high, else return.
+  annoynt and Interspace use 25–35% plus a flick speed; keep section 3.1's values until the user tunes them.
+- **One-shot flick mode** (today's gesture, no tracking): play about 700 ms of `cubic-bezier(0.35, 0.2, 0.07, 1.0)`.
+  Or, closer still, a short push to about 45% at about 5 screens/s, then the same exponential.
+- **Ctrl+arrow and the rubber band** still need a recording if they should match exactly. A Mac screen recording
+  (⌘⇧5) would give clean 60 fps frames instead of camera footage.
 
 ## Sources
 
