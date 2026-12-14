@@ -1,12 +1,10 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using Microsoft.Win32;
-using WinGestures.Core;
 
 namespace WinGestures.Native
 {
@@ -319,44 +317,4 @@ namespace WinGestures.Native
         }
     }
 
-    /// <summary>
-    /// Opens Task View without keys via the shell folder behind the taskbar button.
-    /// Starts explorer.exe with that folder as an argument (CreateProcess). Do not ShellExecute
-    /// the shell::: CLSID in this process: even on a short-lived STA thread it can return success
-    /// without opening Task View, and Direct mode would never fall back to Win+Tab. Handing the
-    /// CLSID to Explorer avoids in-process shell extensions and needs no STA on the MTA worker.
-    /// </summary>
-    internal static class TaskViewLauncher
-    {
-        public static bool TryOpen(out string problem)
-        {
-            try
-            {
-                string explorer = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                    TaskViewLaunch.ExplorerExeFileName);
-                var info = new ProcessStartInfo
-                {
-                    FileName = explorer,
-                    Arguments = TaskViewLaunch.ExplorerArguments,
-                    UseShellExecute = false,
-                };
-                using (Process process = Process.Start(info))
-                {
-                    if (process == null)
-                    {
-                        problem = "could not start Explorer for Task View";
-                        return false;
-                    }
-                }
-                problem = null;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                problem = ex.GetType().Name + ": " + ex.Message;
-                return false;
-            }
-        }
-    }
 }

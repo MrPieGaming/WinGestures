@@ -54,7 +54,7 @@ namespace WinGestures.App
         private volatile DirectSwitchStatus _directStatus = new DirectSwitchStatus(DirectSwitchMode.Fallback, "not checked yet");
 
         /// <summary>
-        /// Raised on the worker thread when the way desktops and Task View are sent changes.
+        /// Raised on the worker thread when the way desktop switches are sent changes.
         /// The flag is true the first time in this run that WinGestures falls back to the keys.
         /// </summary>
         public event Action<DirectSwitchStatus, bool> DirectSwitchingChanged;
@@ -106,7 +106,7 @@ namespace WinGestures.App
             _signal.Set();
         }
 
-        /// <summary>Checks again whether desktops and Task View can go straight to Windows.</summary>
+        /// <summary>Checks again whether desktops can go straight to Windows.</summary>
         public void RecheckDirectSwitching()
         {
             _queue.Enqueue(new QueuedEvent { Kind = EventKind.CheckDirectSwitching });
@@ -320,7 +320,6 @@ namespace WinGestures.App
                 string problem;
                 bool ok = _desktopApi.TryInitialize(out problem);
                 _direct.DesktopsChecked(ok, problem);
-                _direct.TaskViewChecked(true, null); // nothing to check in advance; a failed launch falls back
                 if (ok) Logger.Info("direct desktop switching available (" + _desktopApi.Version + (_desktopApi.IsAnimated ? ", animated" : ", without animation") + ")");
                 else Logger.Info("direct desktop switching unavailable, using shortcut keys: " + problem);
             }
@@ -362,18 +361,8 @@ namespace WinGestures.App
 
         private bool OpenTaskView()
         {
-            if (_direct.UseDirectTaskView)
-            {
-                string problem;
-                if (TaskViewLauncher.TryOpen(out problem))
-                {
-                    Logger.Debug("opened Task View directly");
-                    return true;
-                }
-                Logger.Info("opening Task View directly failed, falling back to Win+Tab: " + problem);
-                _direct.TaskViewFailed(problem);
-                PublishDirectStatus();
-            }
+            // Always Win+Tab. explorer.exe / in-process shell::: were either slow or could report
+            // success without opening UI. Direct mode still switches desktops without keys.
             return InputSender.TaskView();
         }
 

@@ -6,21 +6,14 @@ namespace WinGestures.Tests
     public class TaskViewLaunchTests
     {
         [Fact]
-        public void ExplorerArgumentsAreTheTaskViewShellFolder()
+        public void OpensWithShortcutKeysNotExplorerHandoff()
         {
+            // CreateProcess of explorer.exe was reliable but slow; in-process ShellExecute of
+            // ShellFolder can false-succeed. Win+Tab is fast and reliable.
+            Assert.True(TaskViewLaunch.UsesShortcutKeys);
             Assert.Equal("shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}", TaskViewLaunch.ExplorerArguments);
             Assert.Equal(TaskViewLaunch.ShellFolder, TaskViewLaunch.ExplorerArguments);
-        }
-
-        [Fact]
-        public void DirectLaunchTargetsExplorerExeNotInProcessShellFolder()
-        {
-            // Regression: ShellExecute of ShellFolder inside WinGestures (even STA) can return
-            // success without opening Task View. Direct mode must start explorer.exe with the
-            // folder as an argument instead.
             Assert.Equal("explorer.exe", TaskViewLaunch.ExplorerExeFileName);
-            Assert.Equal(TaskViewLaunch.ShellFolder, TaskViewLaunch.ExplorerArguments);
-            Assert.NotEqual(TaskViewLaunch.ExplorerExeFileName, TaskViewLaunch.ShellFolder);
         }
 
         [Fact]

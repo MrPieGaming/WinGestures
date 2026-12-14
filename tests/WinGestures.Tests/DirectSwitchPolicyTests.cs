@@ -10,10 +10,9 @@ namespace WinGestures.Tests
         {
             var p = new DirectSwitchPolicy();
             p.DesktopsChecked(true, null);
-            p.TaskViewChecked(true, null);
             Assert.Equal(DirectSwitchMode.Active, p.Status.Mode);
             Assert.True(p.UseDirectDesktops);
-            Assert.True(p.UseDirectTaskView);
+            Assert.False(p.UseDirectTaskView); // Task View is always Win+Tab
             Assert.False(p.TakeFallbackNotification());
         }
 
@@ -33,11 +32,10 @@ namespace WinGestures.Tests
         {
             var p = new DirectSwitchPolicy();
             p.DesktopsChecked(false, "this Windows version is not supported yet");
-            p.TaskViewChecked(true, null);
             Assert.Equal(DirectSwitchMode.Fallback, p.Status.Mode);
             Assert.Contains("not supported", p.Status.Detail);
             Assert.False(p.UseDirectDesktops);
-            Assert.True(p.UseDirectTaskView); // Task View does not depend on the desktop interface
+            Assert.False(p.UseDirectTaskView);
             Assert.True(p.TakeFallbackNotification());
             Assert.False(p.TakeFallbackNotification());
         }
@@ -47,7 +45,6 @@ namespace WinGestures.Tests
         {
             var p = new DirectSwitchPolicy();
             p.DesktopsChecked(true, null);
-            p.TaskViewChecked(true, null);
             p.DesktopSwitchFailed("Windows refused the switch");
             Assert.Equal(DirectSwitchMode.Fallback, p.Status.Mode);
             Assert.Contains("refused", p.Status.Detail);
@@ -56,16 +53,15 @@ namespace WinGestures.Tests
         }
 
         [Fact]
-        public void FailedTaskViewFallsBackForTaskViewOnly()
+        public void TaskViewPathDoesNotAffectDirectStatus()
         {
             var p = new DirectSwitchPolicy();
             p.DesktopsChecked(true, null);
-            p.TaskViewChecked(true, null);
-            p.TaskViewFailed("the Task View command failed");
-            Assert.Equal(DirectSwitchMode.Fallback, p.Status.Mode);
-            Assert.StartsWith("Task View", p.Status.Detail);
+            p.TaskViewFailed("ignored");
+            Assert.Equal(DirectSwitchMode.Active, p.Status.Mode);
             Assert.True(p.UseDirectDesktops);
             Assert.False(p.UseDirectTaskView);
+            Assert.False(p.TakeFallbackNotification());
         }
 
         [Fact]
@@ -73,7 +69,6 @@ namespace WinGestures.Tests
         {
             var p = new DirectSwitchPolicy();
             p.DesktopsChecked(false, "Explorer was restarting");
-            p.TaskViewChecked(true, null);
             Assert.True(p.TakeFallbackNotification());
             p.DesktopsChecked(true, null);
             Assert.Equal(DirectSwitchMode.Active, p.Status.Mode);

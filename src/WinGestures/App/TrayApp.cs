@@ -349,12 +349,12 @@ namespace WinGestures.App
                 case DirectSwitchMode.Active:
                     _directItem.Text = "Direct desktop switching: on";
                     _directItem.Image = _dotOn;
-                    _directItem.ToolTipText = "Desktop swipes and Task View go straight to Windows, so they also work while Parsec or Remote Desktop captures the keyboard.";
+                    _directItem.ToolTipText = "Desktop swipes go straight to Windows (so they work while Parsec or Remote Desktop captures the keyboard). Task View still uses Win+Tab.";
                     break;
                 case DirectSwitchMode.Off:
                     _directItem.Text = "Direct desktop switching: off";
                     _directItem.Image = _dotOff;
-                    _directItem.ToolTipText = "Turned off in Settings: swipes send Win+Ctrl+Arrow and Win+Tab.";
+                    _directItem.ToolTipText = "Turned off in Settings: desktop swipes send Win+Ctrl+Arrow. Task View always uses Win+Tab.";
                     break;
                 default:
                     _directItem.Text = "Direct desktop switching: unavailable";

@@ -35,7 +35,7 @@ namespace WinGestures.E2E
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
         private static HookProc _mouseProc, _keyProc;
         private static int _failures;
-        private static bool _direct; // WinGestures switches desktops / opens Task View without keys
+        private static bool _direct; // WinGestures switches desktops without keys; Task View is always Win+Tab
 
         private static int Main()
         {
@@ -166,14 +166,14 @@ namespace WinGestures.E2E
 
         private static void SwipeUp()
         {
-            Console.WriteLine("== Hold Back, swipe up -> Task View" + (_direct ? " (opened directly)" : " (Win+Tab)"));
+            // Task View is always Win+Tab (Direct mode only skips keys for desktop switches).
+            Console.WriteLine("== Hold Back, swipe up -> Task View (Win+Tab)");
             Swipe(0, -20);
             var e = Drain();
-            if (_direct) CheckNoKeys(e, "no shortcut keys were sent (opened directly)");
-            else CheckChord(e, VK_TAB, "Win+Tab");
+            CheckChord(e, VK_TAB, "Win+Tab");
             // Prefer MultitaskingViewFrame. CI runners (Server SKU / animations off) often never
-            // show that class; fall back to any Explorer foreground so the Direct-path "no keys"
-            // / shortcut-path chord checks remain the signal we can trust there.
+            // show that class; fall back to any Explorer foreground so the chord check remains
+            // the signal we can trust there.
             string fg = WaitForTaskViewOrExplorerForeground();
             Check(fg != null, "Task View opened (foreground class: " + (fg ?? "no") + ")");
             Thread.Sleep(800);

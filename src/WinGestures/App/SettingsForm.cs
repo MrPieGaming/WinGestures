@@ -61,7 +61,7 @@ namespace WinGestures.App
             _swipeDistance = AddNumber(table, "Swipe distance (px)", GestureSettings.MinSwipeDistance, GestureSettings.MaxSwipeDistance, 5, 0,
                 "How far to move while holding Back before a swipe counts.");
             _invertDesktop = AddCheck(table, "Invert desktop direction (swipe left goes to the desktop on the left)");
-            _directSwitching = AddCheck(table, "Switch desktops and open Task View directly (experimental)");
+            _directSwitching = AddCheck(table, "Switch virtual desktops directly (experimental)");
             AddHint(table, "Works even while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab.");
 
             AddHeader(table, "Updates (version " + Updater.CurrentVersionText + ")");

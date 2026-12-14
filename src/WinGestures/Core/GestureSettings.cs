@@ -37,9 +37,10 @@ namespace WinGestures.Core
         public bool InvertDesktopDirection { get; set; }
 
         /// <summary>
-        /// Switch desktops and open Task View by asking Windows directly instead of sending
-        /// Win+Ctrl+Arrow / Win+Tab, so they also work while an app (Parsec, Remote Desktop)
-        /// captures the keyboard. Falls back to the keys when Windows does not support it.
+        /// Switch virtual desktops by asking Windows directly instead of sending Win+Ctrl+Arrow,
+        /// so desktop swipes also work while an app (Parsec, Remote Desktop) captures the
+        /// keyboard. Falls back to the keys when Windows does not support it. Task View always
+        /// uses Win+Tab.
         /// </summary>
         public bool DirectSwitching { get; set; } = true;
 

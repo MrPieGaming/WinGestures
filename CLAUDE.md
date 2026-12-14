@@ -36,9 +36,9 @@ A Windows tray app that gives a mouse's two thumb buttons Mac-style gestures (ma
 | Path | What |
 | --- | --- |
 | `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` |
-| `src/WinGestures/Native/` | Win32: `MouseHook`, `InputSender`, `NativeMethods`, `VirtualDesktopApi` (undocumented Explorer interface + `TaskViewLauncher`) |
+| `src/WinGestures/Native/` | Win32: `MouseHook`, `InputSender`, `NativeMethods`, `VirtualDesktopApi` (undocumented Explorer desktop interface) |
 | `src/WinGestures/App/` | `TrayApp` (menu, status line, balloons), `SettingsForm` (OK/Cancel/Apply with change tracking), `GestureService` (hook thread → queue → MTA worker thread), `Updater`, `SettingsStore`, `Logger`, `StartupManager`, `AppPaths`, `StartupOptions` |
-| `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (104 tests on this branch; 102 at 1.1.1) |
+| `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (103 tests on this branch after Task View Win+Tab; 102 at 1.1.1) |
 | `tests/WinGestures.E2E/` | End-to-end test that drives the real exe with synthetic input. **CI only** (it switches desktops and presses keys) |
 | `tools/make-icon.ps1` | Generates `Resources/WinGestures.ico` |
 | `docs/research/` | Research reports (on research branches, not on `main` unless merged deliberately) |
@@ -99,7 +99,7 @@ Never claim a release is done until the workflow passed and the assets exist.
 
 - Settings: add a property to `GestureSettings` with a safe default, write and read it in the ini, and bump `CurrentSettingsVersion` when a migration is needed. Old files must still load, and unknown or removed keys are ignored (there are tests for this). Add it to `SettingsForm` so Apply tracking includes it.
 - Undocumented Windows interfaces (`VirtualDesktopApi`): only use interface IIDs with a verified vtable layout, check them at start-up against Windows' own record (registry), confirm each action took effect, guard native calls (`[HandleProcessCorruptedStateExceptions]`), and **always fall back** to the documented path (shortcut keys) with a one-time notification. Status shows in the tray menu.
-- The gesture worker is **MTA** (needed for the desktop COM API). Never `ShellExecute` Task View's `shell:::{…}` CLSID inside this process (MTA or short-lived STA): that call can return success without opening UI, so Win+Tab never runs. `TaskViewLauncher` starts `explorer.exe` with `TaskViewLaunch.ExplorerArguments` via CreateProcess (`UseShellExecute=false`) so Explorer hosts the extension.
+- The gesture worker is **MTA** (needed for the desktop COM API). **Task View always uses Win+Tab** (`InputSender.TaskView`): `explorer.exe` with the Task View shell folder was reliable but slow; in-process `ShellExecute` of `shell:::{…}` can return success without opening UI. Direct mode only skips keys for **desktop** switches.
 - Anything that can fail at runtime gets logged (errors always; gesture detail only with debug logging on).
 - UI colours: on/off states must differ by **brightness**, not only by hue (colour-blind friendly). The status dot: 3.5 px; on = lime `#39FF14` with a soft glow, off = grey `#969696`, no glow.
 - Pure logic goes in `Core/` with unit tests. E2E checks are added for new gesture behaviour where CI can observe it.

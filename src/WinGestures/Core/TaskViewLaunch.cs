@@ -1,25 +1,32 @@
 namespace WinGestures.Core
 {
     /// <summary>
-    /// How Direct mode opens Task View without sending Win+Tab.
-    /// Pure constants/helpers: Native must start <see cref="ExplorerExeFileName"/> with
-    /// <see cref="ExplorerArguments"/> (CreateProcess / UseShellExecute=false). Do not
-    /// ShellExecute <see cref="ShellFolder"/> inside this process — even on a short-lived STA
-    /// thread that call can return a success code without opening Task View, so the Win+Tab
-    /// fallback never runs.
+    /// How WinGestures opens Task View. Always Win+Tab (<see cref="UsesShortcutKeys"/>): starting
+    /// explorer.exe with the Task View shell folder is reliable but noticeably slow, and
+    /// ShellExecute of <see cref="ShellFolder"/> inside this process can return success without
+    /// opening UI. Direct desktop switching does not change the Task View path.
     /// </summary>
     public static class TaskViewLaunch
     {
-        /// <summary>Shell namespace extension behind the taskbar Task View button.</summary>
+        /// <summary>Shell namespace extension behind the taskbar Task View button (legacy / docs).</summary>
         public const string ShellFolder = "shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}";
 
-        /// <summary>File name of the process that should host the shell folder (under %WINDIR%).</summary>
+        /// <summary>File name formerly used for a CreateProcess handoff (not used for launch).</summary>
         public const string ExplorerExeFileName = "explorer.exe";
 
         /// <summary>Same string as <see cref="ShellFolder"/> (explorer.exe argument form).</summary>
         public static string ExplorerArguments
         {
             get { return ShellFolder; }
+        }
+
+        /// <summary>
+        /// True: open Task View with Win+Tab. False would mean an explorer/shell::: handoff
+        /// (rejected: CreateProcess is slow; in-process ShellExecute can false-succeed).
+        /// </summary>
+        public static bool UsesShortcutKeys
+        {
+            get { return true; }
         }
 
         /// <summary>Foreground window class when Task View is open on a full Windows client SKU.</summary>
@@ -34,7 +41,7 @@ namespace WinGestures.Core
 
         /// <summary>
         /// ShellExecute return codes greater than 32 mean the shell accepted the request, not that
-        /// Task View became visible. Direct mode must not treat that alone as a successful open.
+        /// Task View became visible — one reason in-process shell::: launches are not used.
         /// </summary>
         public static bool ShellExecuteCodeMeansHandled(long code)
         {

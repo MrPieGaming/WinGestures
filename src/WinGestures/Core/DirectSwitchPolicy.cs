@@ -5,14 +5,14 @@ namespace WinGestures.Core
         /// <summary>Turned off in Settings: the shortcut keys are used.</summary>
         Off,
 
-        /// <summary>Desktops and Task View go straight to Windows (green dot).</summary>
+        /// <summary>Desktop swipes go straight to Windows (green dot). Task View always uses Win+Tab.</summary>
         Active,
 
-        /// <summary>Turned on, but Windows did not allow it: the shortcut keys are used.</summary>
+        /// <summary>Turned on, but Windows did not allow desktop switching: the shortcut keys are used.</summary>
         Fallback,
     }
 
-    /// <summary>A snapshot of how desktop switching and Task View are being sent.</summary>
+    /// <summary>A snapshot of how desktop switching is being sent.</summary>
     public sealed class DirectSwitchStatus
     {
         public DirectSwitchStatus(DirectSwitchMode mode, string detail)
@@ -44,17 +44,16 @@ namespace WinGestures.Core
     }
 
     /// <summary>
-    /// Decides whether desktop switching and Task View go straight to Windows or fall back to
-    /// the shortcut keys, and when the user is told about a fallback (once per run).
-    /// Pure logic, no Win32.
+    /// Decides whether desktop switching goes straight to Windows or falls back to the shortcut
+    /// keys, and when the user is told about a fallback (once per run). Task View always uses
+    /// Win+Tab: explorer.exe / in-process shell::: launches were either slow or could report
+    /// success without opening UI. Pure logic, no Win32.
     /// </summary>
     public sealed class DirectSwitchPolicy
     {
         private bool _enabled = true;
         private bool _desktopsOk;
-        private bool _taskViewOk;
         private string _desktopsProblem = "not checked yet";
-        private string _taskViewProblem;
         private bool _notified;
 
         /// <summary>The Settings switch.</summary>
@@ -66,7 +65,8 @@ namespace WinGestures.Core
 
         public bool UseDirectDesktops { get { return _enabled && _desktopsOk; } }
 
-        public bool UseDirectTaskView { get { return _enabled && _taskViewOk; } }
+        /// <summary>Always false: Task View is opened with Win+Tab for speed and reliability.</summary>
+        public bool UseDirectTaskView { get { return false; } }
 
         public DirectSwitchStatus Status
         {
@@ -74,7 +74,6 @@ namespace WinGestures.Core
             {
                 if (!_enabled) return new DirectSwitchStatus(DirectSwitchMode.Off, "");
                 if (!_desktopsOk) return new DirectSwitchStatus(DirectSwitchMode.Fallback, "desktop switching: " + _desktopsProblem);
-                if (!_taskViewOk) return new DirectSwitchStatus(DirectSwitchMode.Fallback, "Task View: " + _taskViewProblem);
                 return new DirectSwitchStatus(DirectSwitchMode.Active, "");
             }
         }
@@ -86,11 +85,9 @@ namespace WinGestures.Core
             _desktopsProblem = ok ? null : problem ?? "not available";
         }
 
-        /// <summary>Result of checking Task View; it is assumed to work until a launch fails.</summary>
+        /// <summary>Ignored: Task View is not opened via a direct launch path.</summary>
         public void TaskViewChecked(bool ok, string problem)
         {
-            _taskViewOk = ok;
-            _taskViewProblem = ok ? null : problem ?? "not available";
         }
 
         /// <summary>A direct desktop switch failed: use the keys from now on.</summary>
@@ -99,7 +96,7 @@ namespace WinGestures.Core
             DesktopsChecked(false, problem);
         }
 
-        /// <summary>Opening Task View directly failed: use Win+Tab from now on.</summary>
+        /// <summary>Ignored: Task View always uses Win+Tab.</summary>
         public void TaskViewFailed(string problem)
         {
             TaskViewChecked(false, problem);
