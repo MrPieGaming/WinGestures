@@ -530,6 +530,81 @@ Remaining options:
 3. **Pinning windows** (8.2, option 3) stays rejected. It changes real windows and leaves them pinned if WinGestures
    crashes.
 
+## 9. Matching macOS's timing and feel exactly
+
+The user decided that being fully live like macOS is not worth the effort, given the operating-system differences in
+sections 8.2 and 8.4. The goal now is to copy **the switching animation itself**: its speed curves, its duration and
+how it responds to the hand. Frozen Chromium content mid-slide is accepted.
+
+### 9.1 What is publicly known about the native slide
+
+- **Duration** [source]:
+  - A full native slide takes **about 750–900 ms**. annoynt measured this from 120 fps screen recordings on macOS 27.0.1,
+    on a built-in 120 Hz display. Its author notes external monitors may differ.
+  - A 2020 blog post gives 630 ms for the slide, plus 150 ms before the window underneath becomes active, and says
+    the slide grows longer on a 21:9 display (1180 ms in total).
+  - Interspace claims the slide takes twice as long at 120 Hz as at 60 Hz. No method is given.
+- **Shape** [source, qualitative only]:
+  - The blog post calls it "ease out".
+  - annoynt says that after a fast flick the Dock plays "the same spring" as its own slide, and that the Dock does not
+    map gesture progress 1:1. A synthetic drag in annoynt's tests jumped about 20% on the first frame, stalled near 80%
+    and then snapped.
+  - **No public source gives the curve:** no Bezier control points, spring constants or percent-at-time data.
+    instantspaces patches a duration constant inside the Dock but does not state its stock value.
+- **Third-party imitations** (their own choices, not measurements):
+  - Interspace: a critically damped spring with a response of 0.19 s, commit past 25% or on a flick faster than
+    1.5 Spaces/s, and a 12% rubber band.
+  - Spacewalk: 240 ms "smooth" easing.
+  
+  These are tuned by eye, not copied from macOS.
+
+So the exact curve has to be **measured**. 
+
+### 9.2 Measuring it: a tool, already checked
+
+[`macos-space-swipe/measure/`](macos-space-swipe/measure/README.md) holds:
+
+- `measure_slide.py`, which takes an ordinary Mac screen recording, finds the slide position in every frame and fits
+  a Bezier curve with a duration, plus a damped spring.
+- A recording guide for the user's Mac:
+  - Ctrl+arrow switches;
+  - quick flicks;
+  - slow drags that complete or spring back;
+  - a full-trackpad-width drag, to measure how far the slide moves for a given finger travel;
+  - the rubber band.
+
+On synthetic videos with known curves it recovered:
+
+- a 500 ms Bezier to within 1 ms, with control points within 0.01;
+- spring response and damping to within about 3%;
+- the gap between Spaces to within 1 px.
+
+That held for variable-frame-rate video too [verified; table in the measure README]. Expected accuracy on a real
+60 fps recording is about one frame (17 ms) in timing [inferred].
+
+### 9.3 Reproducing a measured curve on Windows
+
+The overlay from section 3 can play any curve exactly, at any refresh rate:
+
+- **Time-based, not frame-based.** Each frame computes the position as curve(t − t₀) from
+  `QueryPerformanceCounter`, so 60 Hz, 144 Hz and mixed-rate monitors all follow the same timing [inferred].
+- **Aim at the moment the frame is shown.** Evaluate the curve at the next vblank from
+  `DwmGetCompositionTimingInfo` (or the DirectComposition frame statistics), not at the moment of computation. This
+  removes a constant one-frame lag [inferred].
+- **The same three behaviours as macOS:**
+  1. **Tracking:** while Back is held, the slide follows the mouse with the measured finger-to-slide ratio
+     (adapted to mouse counts and the existing *Swipe distance*).
+  2. **Release:** the measured spring takes over **at the current speed**, so there is no jump in velocity.
+  3. **Fixed animation:** for the one-shot flick, the measured Bezier and duration, like Ctrl+arrow on the Mac.
+- **Rubber band:** the measured overshoot at the first and last desktop.
+- **Constants in one place:** they go into a pure `SlideCurve` class. Unit tests compare its output with the
+  measured CSV files point by point, so the feel cannot drift by accident.
+- **The real switch** (non-animated, about 12–22 ms in CI) happens under the overlay while the curve plays. The
+  overlay waits for it before disappearing, so the curve's timing is never cut short.
+- **Size:** about 100 extra lines beyond section 4's estimate for `SlideCurve`, its tests and the CSV fixtures. A
+  version with only the one-shot fixed animation (no tracking or cancel) would be about 700 lines in total, tests
+  included [inferred].
+
 ## Sources
 
 - Apple: [Use Multi-Touch gestures on Mac](https://support.apple.com/en-us/102482)
@@ -545,6 +620,7 @@ Remaining options:
 - [ADeltaX: DWM Thumbnails, but with IDCompositionVisual](https://blog.adeltax.com/dwm-thumbnails-but-with-idcompositionvisual/)
 - [wyndow: animation spike issue #2](https://github.com/fmgoliveira/wyndow/issues/2) and [PR #37](https://github.com/fmgoliveira/wyndow/pull/37)
 - [OBS forum: window capture with virtual desktops](https://obsproject.com/forum/threads/window-capture-on-windows-10-virtual-desktop.132275/)
+- macOS slide timing: [annoynt](https://github.com/biozalp/annoynt) (`Sources/Annoynt/Core/SpeedCurve.swift`, `docs/JOURNAL.md`), [grumpy.website/753](https://grumpy.website/753), [Spacewalk](https://github.com/InsaneArts/Spacewalk), [instantspaces](https://github.com/flawnn/instantspaces), [SpaceJumper](https://github.com/alberti42/SpaceJumper)
 - Chromium source: [native_window_occlusion_tracker_win.cc](https://chromium.googlesource.com/chromium/src/+/main/ui/aura/native_window_occlusion_tracker_win.cc), [hwnd_util.cc](https://chromium.googlesource.com/chromium/src/+/main/ui/gfx/win/hwnd_util.cc)
 - Microsoft: [Edge policy WindowOcclusionEnabled](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/windowocclusionenabled); Samsung: [window occlusion enabled](https://developer.samsung.com/browser/policy/window-occlusion-enabled.html)
 - Wallpaper Engine: [2.1 release notes (per-desktop wallpapers, experimental)](https://steamdb.info/patchnotes/8867475); Steam discussions (a developer-attributed reply that fullscreen pause needs focus, seen in search results; the thread was not opened): https://steamcommunity.com/app/431960/discussions/
