@@ -179,7 +179,8 @@ namespace ExperimentSlide
             {
                 Log("Edge: " + FileVersionInfo.GetVersionInfo(edge).FileVersion);
                 StartEdge(edge, "EDGE1", 380, 40, "");
-                StartEdge(edge, "EDGE2", 40, 320, "--disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding");
+                // Round 3: EDGE2 gets no flags, only the CHROME_HEADLESS environment variable (see StartEdge).
+                StartEdge(edge, "EDGE2", 40, 320, "");
             }
             else Log("Edge not found");
             Pump(9000);
@@ -216,7 +217,7 @@ namespace ExperimentSlide
                 new Slot { Name = "A(current desktop)", Source = hA, Dest = new Rectangle(0, 0, w2, h2) },
                 new Slot { Name = "B(other desktop)", Source = hB, Dest = new Rectangle(w2 + 20, 0, w2, h2) },
                 new Slot { Name = "EDGE1(other desktop)", Source = hE1, Dest = new Rectangle(0, h2 + 20, w2, h2) },
-                new Slot { Name = "EDGE2(other, occlusion off)", Source = hE2, Dest = new Rectangle(w2 + 20, h2 + 20, w2, h2) },
+                new Slot { Name = "EDGE2(other, CHROME_HEADLESS=1)", Source = hE2, Dest = new Rectangle(w2 + 20, h2 + 20, w2, h2) },
             };
             var sw = new Stopwatch();
             foreach (var s in slots)
@@ -429,7 +430,9 @@ namespace ExperimentSlide
             string profile = Path.Combine(Path.GetTempPath(), "wgx-profile-" + name);
             string args = "--user-data-dir=\"" + profile + "\" --no-first-run --no-default-browser-check --disable-sync --new-window --window-position=" + x + "," + y
                 + " --window-size=320,240 " + extra + " \"file:///" + page.Replace('\\', '/') + "\"";
-            _procs.Add(Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false }));
+            var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false };
+            if (name == "EDGE2") psi.EnvironmentVariables["CHROME_HEADLESS"] = "1";
+            _procs.Add(Process.Start(psi));
         }
 
         // ---- Helpers
