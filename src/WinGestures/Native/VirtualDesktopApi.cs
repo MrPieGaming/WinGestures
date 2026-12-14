@@ -39,13 +39,15 @@ namespace WinGestures.Native
         /// <summary>
         /// Interface IDs that share one layout: GetCount (slot 3), GetCurrentDesktop (6),
         /// GetAdjacentDesktop (8), SwitchDesktop (9); IVirtualDesktop.GetId is slot 4.
+        /// Where known, the last value is the slot of SwitchDesktopWithAnimation, which plays
+        /// the same slide animation as Win+Ctrl+Arrow (plain SwitchDesktop has none); -1 if not.
         /// Windows 11 21H2 and Server 2022 use a different layout and fall back to the keys.
         /// </summary>
-        private static readonly Tuple<Guid, string>[] KnownInterfaces =
+        private static readonly Tuple<Guid, string, int>[] KnownInterfaces =
         {
-            Tuple.Create(new Guid("53F5CA0B-158F-4124-900C-057158060B27"), "Windows 11 24H2 and later"),
-            Tuple.Create(new Guid("A3175F2D-239C-4BD2-8AA0-EEBA8B0B138E"), "Windows 11 22H2/23H2"),
-            Tuple.Create(new Guid("F31574D6-B682-4CDC-BD56-1827860ABEC6"), "Windows 10"),
+            Tuple.Create(new Guid("53F5CA0B-158F-4124-900C-057158060B27"), "Windows 11 24H2 and later", 22),
+            Tuple.Create(new Guid("A3175F2D-239C-4BD2-8AA0-EEBA8B0B138E"), "Windows 11 22H2/23H2", -1),
+            Tuple.Create(new Guid("F31574D6-B682-4CDC-BD56-1827860ABEC6"), "Windows 10", -1),
         };
 
         private const int SlotGetCount = 3, SlotGetCurrentDesktop = 6, SlotGetAdjacentDesktop = 8, SlotSwitchDesktop = 9;
@@ -68,9 +70,13 @@ namespace WinGestures.Native
 
         private object _shell;      // keeps Explorer's shell object alive
         private IntPtr _manager;    // IVirtualDesktopManagerInternal*
+        private int _animatedSwitchSlot = -1;
 
         /// <summary>Which Windows interface is in use, for the log.</summary>
         public string Version { get; private set; }
+
+        /// <summary>True when switches play Windows' slide animation.</summary>
+        public bool IsAnimated { get { return _animatedSwitchSlot > 0; } }
 
         public bool IsReady { get { return _manager != IntPtr.Zero; } }
 
@@ -92,6 +98,7 @@ namespace WinGestures.Native
                     {
                         _manager = p;
                         Version = known.Item2;
+                        _animatedSwitchSlot = known.Item3;
                         break;
                     }
                 }
@@ -192,14 +199,21 @@ namespace WinGestures.Native
                     problem = "could not read the next desktop";
                     return DesktopSwitchResult.Failed;
                 }
-                hr = Call<SwitchFn>(_manager, SlotSwitchDesktop)(_manager, target);
+                hr = -1;
+                if (_animatedSwitchSlot > 0)
+                {
+                    // Returns when the slide animation (about a quarter of a second) is done.
+                    hr = Call<SwitchFn>(_manager, _animatedSwitchSlot)(_manager, target);
+                    if (hr != 0) _animatedSwitchSlot = -1; // not available after all: switch without animation
+                }
+                if (hr != 0) hr = Call<SwitchFn>(_manager, SlotSwitchDesktop)(_manager, target);
                 if (hr != 0)
                 {
                     problem = "Windows refused the switch (0x" + hr.ToString("X8") + ")";
                     return DesktopSwitchResult.Failed;
                 }
 
-                // Confirm the switch landed (it is immediate in practice; allow a moment).
+                // Confirm the switch landed (immediately in practice; allow a moment).
                 var clock = Stopwatch.StartNew();
                 while (true)
                 {
@@ -209,7 +223,7 @@ namespace WinGestures.Native
                         problem = null;
                         return DesktopSwitchResult.Switched;
                     }
-                    if (clock.ElapsedMilliseconds > 200)
+                    if (clock.ElapsedMilliseconds > 1000)
                     {
                         problem = "Windows did not end up on the next desktop";
                         return DesktopSwitchResult.Failed;
@@ -294,6 +308,7 @@ namespace WinGestures.Native
                 _shell = null;
             }
             Version = null;
+            _animatedSwitchSlot = -1;
         }
 
         public void Dispose()

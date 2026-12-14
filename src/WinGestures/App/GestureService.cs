@@ -321,7 +321,7 @@ namespace WinGestures.App
                 bool ok = _desktopApi.TryInitialize(out problem);
                 _direct.DesktopsChecked(ok, problem);
                 _direct.TaskViewChecked(true, null); // nothing to check in advance; a failed launch falls back
-                if (ok) Logger.Info("direct desktop switching available (" + _desktopApi.Version + ")");
+                if (ok) Logger.Info("direct desktop switching available (" + _desktopApi.Version + (_desktopApi.IsAnimated ? ", animated" : ", without animation") + ")");
                 else Logger.Info("direct desktop switching unavailable, using shortcut keys: " + problem);
             }
             else

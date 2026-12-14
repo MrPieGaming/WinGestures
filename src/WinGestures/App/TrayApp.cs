@@ -24,13 +24,23 @@ namespace WinGestures.App
         private SettingsForm _settingsForm;
         private bool _exiting;
 
-        // Direct desktop switching status (green dot = on)
-        private readonly ToolStripMenuItem _directItem;
-        private readonly Bitmap _dotOn = MakeDot(Color.FromArgb(46, 160, 67), true);
-        private readonly Bitmap _dotOff = MakeDot(Color.FromArgb(150, 150, 150), true);
+        // Direct desktop switching status: a read-only line with a lime "LED" dot when on.
+        private readonly StatusLineItem _directItem;
+        private readonly Bitmap _dotOn = MakeDot(Color.FromArgb(57, 255, 20), Color.FromArgb(30, 170, 10));
+        private readonly Bitmap _dotOff = MakeDot(Color.FromArgb(150, 150, 150), Color.FromArgb(120, 120, 120));
         private readonly SynchronizationContext _ui;
-        private DirectSwitchStatus _directStatus;
-        private bool _directRecheckRequested;
+        private bool _statusLineClicked;
+
+        /// <summary>
+        /// A menu line that shows a status: never highlighted or selected, and (with the menu's
+        /// Closing handler) clicking it does nothing. Unlike a disabled item, its dot keeps its colour.
+        /// </summary>
+        private sealed class StatusLineItem : ToolStripMenuItem
+        {
+            public StatusLineItem(string text, Image image) : base(text, image) { }
+
+            public override bool CanSelect { get { return false; } }
+        }
 
         // Updates
         private readonly StartupOptions _options;
@@ -62,8 +72,15 @@ namespace WinGestures.App
             menu.Items.Add(new ToolStripMenuItem("Open log folder", null, (s, e) => OpenLogFolder()));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersionText) { Enabled = false });
-            _directItem = new ToolStripMenuItem("Direct desktop switching: checking...", _dotOff, (s, e) => OnDirectItem());
+            _directItem = new StatusLineItem("Direct desktop switching: checking...", _dotOff);
             menu.Items.Add(_directItem);
+            menu.ItemClicked += (s, e) => _statusLineClicked = e.ClickedItem == _directItem;
+            menu.Closing += (s, e) =>
+            {
+                // The status line is read-only: clicking it keeps the menu open and does nothing.
+                if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked && _statusLineClicked) e.Cancel = true;
+                _statusLineClicked = false;
+            };
             _updateItem = new ToolStripMenuItem("Check for updates...", null, (s, e) => OnUpdateMenuItem());
             menu.Items.Add(_updateItem);
             menu.Items.Add(new ToolStripSeparator());
@@ -326,7 +343,6 @@ namespace WinGestures.App
         private void OnDirectSwitchingChanged(DirectSwitchStatus status, bool notify)
         {
             if (_exiting) return;
-            _directStatus = status;
             switch (status.Mode)
             {
                 case DirectSwitchMode.Active:
@@ -337,28 +353,16 @@ namespace WinGestures.App
                 case DirectSwitchMode.Off:
                     _directItem.Text = "Direct desktop switching: off";
                     _directItem.Image = _dotOff;
-                    _directItem.ToolTipText = "Turned off in Settings: swipes send Win+Ctrl+Arrow and Win+Tab. Click to open Settings.";
+                    _directItem.ToolTipText = "Turned off in Settings: swipes send Win+Ctrl+Arrow and Win+Tab.";
                     break;
                 default:
                     _directItem.Text = "Direct desktop switching: unavailable";
                     _directItem.Image = _dotOff;
-                    _directItem.ToolTipText = "Using shortcut keys instead, which Parsec or Remote Desktop can capture. Reason: " + status.Detail + ". Click to try again.";
+                    _directItem.ToolTipText = "Using shortcut keys instead, which Parsec or Remote Desktop can capture. Reason: " + status.Detail +
+                        ". WinGestures tries again after sleep or unlock, or when you turn the setting off and on.";
                     break;
             }
-
-            if (_directRecheckRequested)
-            {
-                _directRecheckRequested = false;
-                if (status.Mode == DirectSwitchMode.Active)
-                    _tray.ShowBalloonTip(5000, "Direct desktop switching is on",
-                        "Desktop swipes and Task View now go straight to Windows.", ToolTipIcon.Info);
-                else if (status.Mode == DirectSwitchMode.Fallback)
-                    ShowFallbackBalloon(status);
-            }
-            else if (notify)
-            {
-                ShowFallbackBalloon(status);
-            }
+            if (notify) ShowFallbackBalloon(status);
         }
 
         private void ShowFallbackBalloon(DirectSwitchStatus status)
@@ -369,28 +373,17 @@ namespace WinGestures.App
                 ToolTipIcon.Warning);
         }
 
-        private void OnDirectItem()
-        {
-            if (_directStatus != null && _directStatus.Mode == DirectSwitchMode.Off)
-            {
-                ShowSettings();
-                return;
-            }
-            _directRecheckRequested = true;
-            _service.RecheckDirectSwitching();
-        }
-
-        /// <summary>A small filled circle for the status line, drawn for the menu's image size.</summary>
-        private static Bitmap MakeDot(Color color, bool filled)
+        /// <summary>A small round "LED" for the status line: a filled circle with a slightly darker rim.</summary>
+        private static Bitmap MakeDot(Color fill, Color rim)
         {
             var bmp = new Bitmap(16, 16);
             using (var g = Graphics.FromImage(bmp))
-            using (var brush = new SolidBrush(color))
-            using (var pen = new Pen(ControlPaint.Dark(color, 0.1f), 1f))
+            using (var brush = new SolidBrush(fill))
+            using (var pen = new Pen(rim, 1f))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                var r = new RectangleF(3.5f, 3.5f, 9f, 9f);
-                if (filled) g.FillEllipse(brush, r);
+                var r = new RectangleF(4.5f, 4.5f, 7f, 7f);
+                g.FillEllipse(brush, r);
                 g.DrawEllipse(pen, r);
             }
             return bmp;

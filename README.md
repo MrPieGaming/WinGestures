@@ -51,7 +51,7 @@ Right-click the tray icon:
 | **Start with Windows** | Starts WinGestures when you sign in (per-user, no admin needed). |
 | **Open log folder** | Opens `%APPDATA%\WinGestures\logs`. |
 | *WinGestures 1.0.2* | The version you are running (greyed out, for reference). |
-| **● Direct desktop switching: on / off / unavailable** | Green dot: swipes and Task View go straight to Windows. Grey dot: shortcut keys are used, either because the setting is off (click to open Settings) or because Windows didn't allow it (hover for the reason, click to try again). See [Direct desktop switching](#direct-desktop-switching). |
+| *● Direct desktop switching: on / off / unavailable* | Status only (clicking it does nothing). Lime dot: swipes and Task View go straight to Windows. Grey dot: shortcut keys are used, because the setting is off or because Windows didn't allow it (hover for the reason). See [Direct desktop switching](#direct-desktop-switching). |
 | **Check for updates...** | Checks GitHub now. When a newer version is known, this item reads **Install update x.y.z...** in bold. |
 | **Exit** | Stops WinGestures. |
 
@@ -99,10 +99,10 @@ The exe has to be in a folder you can write to for this to work. If it isn't, Wi
 
 Shortcut keys such as Win+Ctrl+Arrow and Win+Tab go to whichever app has the keyboard. Apps that capture the keyboard to forward it to another PC, such as **Parsec with Immersive keyboard mode** or Remote Desktop, would send them to that other PC. So WinGestures switches desktops and opens Task View without keys:
 
-- **Desktops**: through the same interface Windows uses for its own desktop switching. Focus moves to the new desktop exactly as with the keys, so typing doesn't keep going to Parsec after you swipe away.
+- **Desktops**: through the same interface Windows uses for its own desktop switching, with the same slide animation as Win+Ctrl+Arrow (on Windows 11 24H2 and later; older versions switch without the animation). Focus moves to the new desktop exactly as with the keys, so typing doesn't keep going to Parsec after you swipe away.
 - **Task View**: through the shell command behind the taskbar's Task View button.
 
-Microsoft doesn't document the desktop interface and changes it between Windows versions. WinGestures recognises Windows 10, Windows 11 22H2/23H2 and Windows 11 24H2 or later, checks it against Windows' own record at start-up, and confirms every switch. If any of that fails (an unknown Windows build, or Explorer misbehaving), it **falls back to the shortcut keys**, shows a notification once, and the tray menu line turns grey with the reason. Everything still works then, just not while another app captures the keyboard. Click the grey line to try again, for example after Explorer restarts.
+Microsoft doesn't document the desktop interface and changes it between Windows versions. WinGestures recognises Windows 10, Windows 11 22H2/23H2 and Windows 11 24H2 or later, checks it against Windows' own record at start-up, and confirms every switch. If any of that fails (an unknown Windows build, or Explorer misbehaving), it **falls back to the shortcut keys**, shows a notification once, and the tray menu line turns grey (hover over it for the reason). Everything still works then, just not while another app captures the keyboard. WinGestures tries again after sleep or unlocking, or when you turn the setting off and on.
 
 Scrolling and Back/Forward clicks are unaffected: like your real scroll wheel and buttons, they go to the window under the pointer, so over a Parsec window they reach the remote PC.
 
@@ -130,7 +130,7 @@ Tick **Invert desktop direction** in Settings.
 You need more than one virtual desktop to switch (Win+Tab → New desktop). Swipe further, or lower **Swipe distance**.
 
 **Swipes go to the remote PC in Parsec or Remote Desktop.**
-Check the tray menu: **Direct desktop switching** should have a green dot. If it's grey, hover over it for the reason, or click it to try again. When it's grey, WinGestures uses shortcut keys, which an app that captures the keyboard receives instead of your PC.
+Check the tray menu: **Direct desktop switching** should have a lime-green dot. If it's grey, hover over it for the reason; to try again, turn **Switch desktops and open Task View directly** off and on in Settings. When it's grey, WinGestures uses shortcut keys, which an app that captures the keyboard receives instead of your PC.
 
 **A gesture fires when I just wanted to click.**
 Raise **Swipe distance** (Back) or **Dead zone** (Forward).
