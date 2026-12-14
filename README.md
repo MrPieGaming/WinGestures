@@ -65,7 +65,7 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | Scroll speed | 100 % | 10–400 % | How far the page scrolls per bit of mouse movement. At 100 %, each pixel of mouse movement scrolls about 1.7 px of a typical web page. |
 | Dead zone | 10 px | 2–100 | Moving less than this (up or down) from where you pressed Forward still counts as a normal Forward click. |
 | Invert scroll direction | off | | On: moving the mouse down scrolls up. |
-| Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
+| Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. With the desktop slide: how far a quick flick has to go to switch. |
 | Invert desktop direction | off | | Off = natural (swipe left → desktop on the right). On: swipe left → desktop on the left. |
 | Switch desktops and open Task View directly | on | | *Experimental.* On: asks Windows directly, so it works while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab. |
 | Slide desktops with the mouse, like macOS | on | | *Test builds only.* On: the desktops follow the mouse while you hold Back (see [Desktop slide](#desktop-slide-test-builds)). Off: one switch with Windows' own animation once you've moved the swipe distance. Needs direct switching. |
@@ -112,8 +112,8 @@ Scrolling and Back/Forward clicks are unaffected: like your real scroll wheel an
 
 *In test builds only, and may change or be dropped.* With **Slide desktops with the mouse** on, a sideways swipe with Back held works like a trackpad swipe between Spaces on macOS:
 
-- **While you hold Back**, the current desktop and the next one slide with the mouse, one to one, with a dark gap between them. Moving about three times the **Swipe distance** moves one whole desktop. You can stop, hold, or move back.
-- **Let go** past the swipe distance, or with a quick flick, and it glides to the next desktop. Let go before that and it glides back. The glide is measured from a recording of macOS: the distance left shrinks smoothly, with no bounce, and it looks finished after about 0.6 s.
+- **While you hold Back**, the current desktop and the next one slide with the mouse, with a dark gap between them. They move exactly as far as the pointer would, as if you were dragging the desktop. You can stop, hold, or move back.
+- **Let go** past halfway, or with a quick flick of at least the **Swipe distance**, and it glides to the next desktop. Otherwise it glides back. The glide carries on at the speed your hand was moving and slows down smoothly to a stop, with no bounce. After a quick flick it follows the exact curve measured from a recording of macOS.
 - **Where there is no desktop**, it stretches a little and springs back.
 - **Up** still opens Task View, and a plain press is still a Back click.
 

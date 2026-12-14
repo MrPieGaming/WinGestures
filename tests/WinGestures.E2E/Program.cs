@@ -189,12 +189,13 @@ namespace WinGestures.E2E
             Drain();
             Mouse(MOUSEEVENTF_XDOWN, 1);
             Thread.Sleep(60);
-            for (int i = 0; i < 5; i++) { Move(-8, 0); Thread.Sleep(15); }
+            // About a quarter of the way: the slide follows the pointer 1:1.
+            for (int i = 0; i < 10; i++) { Move(-27, 0); Thread.Sleep(15); }
             Thread.Sleep(400);
             Check(OverlayVisible(), "the slide overlay is on screen while Back is held");
             CheckSlideScreenshot();
-            for (int i = 0; i < 5; i++) { Move(8, 0); Thread.Sleep(15); }
-            Thread.Sleep(150);
+            for (int i = 0; i < 10; i++) { Move(27, 0); Thread.Sleep(15); }
+            Thread.Sleep(300); // hold still, so the release is not a flick
             Mouse(MOUSEEVENTF_XUP, 1);
             Thread.Sleep(300);
             var e = Drain();
@@ -445,8 +446,9 @@ namespace WinGestures.E2E
             Mouse(MOUSEEVENTF_XDOWN, 1);
             Thread.Sleep(60);
             // 200 px in total: well past the 60 px swipe distance, so most moves come after the swipe fired.
+            // Released while still moving, as a flick, so the desktop slide switches too.
             for (int i = 0; i < 10; i++) { Move(stepX, stepY); Thread.Sleep(10); }
-            Thread.Sleep(200);
+            Thread.Sleep(5);
             POINT p;
             GetCursorPos(out p);
             Check(p.X == anchor.X && p.Y == anchor.Y, "pointer stayed at the anchor while Back was held, also after the swipe (" + p.X + "," + p.Y + ")");

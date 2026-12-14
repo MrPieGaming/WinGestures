@@ -445,12 +445,14 @@ namespace WinGestures.App
             }
             double scale = _gestureDpiScale;
             double swipe = settings.SwipeDistance * scale;
-            double travel = SlideCurve.TravelPerSwipeDistance * swipe;
             double lockDistance = Math.Min(SlideCurve.LockDistance * scale, swipe);
-            // Progress starts at 0 where the direction was decided, so the overlay first shows
-            // exactly what is on screen; the commit point keeps the total at the Swipe distance.
+            // The desktops move exactly as far as the pointer would on the monitor where the
+            // swipe started. Progress starts at 0 where the direction was decided, so the overlay
+            // first shows exactly what is on screen. A quick flick switches once the total
+            // movement reaches the Swipe distance.
+            double travel = SlideTracker.TravelFor(MonitorWidthAt(_pointerX, _pointerY));
             var tracker = new SlideTracker(direction, travel, settings.InvertDesktopDirection, exists,
-                SlideTracker.CommitProgressFor(swipe, lockDistance, travel));
+                (swipe - lockDistance) / travel);
             var session = new SlideSession(tracker, target);
             if (!_overlay.Begin(session, out problem))
             {
@@ -549,6 +551,23 @@ namespace WinGestures.App
             if (on) NativeMethods.timeBeginPeriod(1);
             else NativeMethods.timeEndPeriod(1);
             _highResTimer = on;
+        }
+
+        /// <summary>Width in physical pixels of the monitor containing the given point.</summary>
+        private static double MonitorWidthAt(int x, int y)
+        {
+            try
+            {
+                var monitor = NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = x, Y = y }, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                var info = new SlideNative.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(SlideNative.MONITORINFO)) };
+                if (monitor != IntPtr.Zero && SlideNative.GetMonitorInfo(monitor, ref info) && info.rcMonitor.Width > 0)
+                    return info.rcMonitor.Width;
+            }
+            catch (Exception)
+            {
+                // fall through
+            }
+            return 1920;
         }
 
         /// <summary>Scale factor (1.0 = 96 DPI) of the monitor containing the given physical point.</summary>
