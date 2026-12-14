@@ -65,12 +65,14 @@ namespace WinGestures.Tests
         }
 
         [Fact]
-        public void ReleasePointerLetsMovesThroughButStillSwallowsRelease()
+        public void BackHoldsPointerForTheWholePress()
         {
             D(MouseEventKind.XButtonDown, GestureButton.Back);
-            _f.ReleasePointer(GestureButton.Back);
-            Assert.False(D(MouseEventKind.Move).Swallow);
+            for (int i = 0; i < 50; i++) Assert.True(D(MouseEventKind.Move).Swallow);
+            Assert.True(_f.PointerFrozen);
             Assert.True(D(MouseEventKind.XButtonUp, GestureButton.Back).Swallow);
+            Assert.False(_f.PointerFrozen);
+            Assert.False(D(MouseEventKind.Move).Swallow);
         }
 
         [Fact]

@@ -156,12 +156,16 @@ namespace WinGestures.E2E
 
         private static void Swipe(int stepX, int stepY)
         {
-            Center();
+            var anchor = Center();
             Drain();
             Mouse(MOUSEEVENTF_XDOWN, 1);
             Thread.Sleep(60);
+            // 200 px in total: well past the 60 px swipe distance, so most moves come after the swipe fired.
             for (int i = 0; i < 10; i++) { Move(stepX, stepY); Thread.Sleep(10); }
             Thread.Sleep(200);
+            POINT p;
+            GetCursorPos(out p);
+            Check(p.X == anchor.X && p.Y == anchor.Y, "pointer stayed at the anchor while Back was held, also after the swipe (" + p.X + "," + p.Y + ")");
             Mouse(MOUSEEVENTF_XUP, 1);
             Thread.Sleep(400);
         }

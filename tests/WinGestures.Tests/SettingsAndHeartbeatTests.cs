@@ -53,6 +53,26 @@ namespace WinGestures.Tests
         }
 
         [Fact]
+        public void Version1FileWithOldDefaultCapGetsNewDefault()
+        {
+            var r = GestureSettings.FromText("Enabled=true\nScrollSpeedPercent=100\nMaxScrollSpeed=5\nDeadZone=10");
+            Assert.Equal(GestureSettings.DefaultMaxScrollSpeed, r.MaxScrollSpeed);
+        }
+
+        [Fact]
+        public void Version1FileWithCustomCapIsKept()
+        {
+            Assert.Equal(8, GestureSettings.FromText("MaxScrollSpeed=8").MaxScrollSpeed);
+        }
+
+        [Fact]
+        public void Version2FileKeepsAChosenCapOfFive()
+        {
+            var s = new GestureSettings { MaxScrollSpeed = 5 };
+            Assert.Equal(5, GestureSettings.FromText(s.ToText()).MaxScrollSpeed);
+        }
+
+        [Fact]
         public void EmptyTextGivesDefaults()
         {
             Assert.Equal(new GestureSettings().ToText(), GestureSettings.FromText("").ToText());

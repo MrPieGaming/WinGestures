@@ -6,7 +6,7 @@ Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works wit
   - **up**: Task View (Win+Tab)
   - **left / right**: switch virtual desktop (Win+Ctrl+Arrow). By default swiping **left** goes to the desktop on the **right**, like macOS natural swiping.
   - **down**: nothing
-  - One action per press.
+  - One action per press. The pointer stays where it is until you let go.
 - **Hold Forward (upper thumb button) to scroll from an anchor**
   - Where you press becomes an invisible anchor. Move below it to scroll down, above it to scroll up.
   - It keeps scrolling while you hold the mouse away from the anchor, even without moving. Further away = faster, up to a cap.
@@ -58,7 +58,7 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | Scroll speed | 100 % | 10–400 % | How quickly the scroll speed grows as you move away from the anchor. |
-| Maximum scroll speed | 5 notches/s | 0.5–40 | Speed cap. One notch = one click of a normal scroll wheel (usually 3 lines). |
+| Maximum scroll speed | 15 notches/s | 0.5–40 | Speed cap. One notch = one click of a normal scroll wheel (usually 3 lines). |
 | Dead zone | 10 px | 2–100 | No scrolling within this distance of the anchor. |
 | Invert scroll direction | off | | On: moving the mouse down scrolls up. |
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
@@ -67,7 +67,9 @@ Only one copy runs at a time; starting it again just tells you it is already run
 
 Distances are in logical pixels and are scaled for each monitor's display scaling, so they feel the same on a 100 % and a 200 % monitor.
 
-Scroll speed grows with distance (to the power 1.5), so near the anchor it creeps slowly and further out it speeds up until the cap. With the defaults, 30 px past the dead zone is about half a notch per second; the cap of 5 notches per second is reached about 150 px out. Moving further does not build up anything: the offset stops at that distance, so moving back towards the anchor slows down or reverses straight away.
+Scroll speed grows with distance (to the power 1.4): just past the dead zone it creeps for fine control, and it picks up quickly as you move further. With the defaults, 10 px past the dead zone is about 0.4 notches per second, 30 px about 1.8, 60 px about 4.8, and the cap of 15 notches per second is reached about 135 px out. Moving further does not build up anything: the offset stops at that distance, so moving back towards the anchor slows down or reverses straight away.
+
+**Apply** puts changes into effect while the window stays open, so you can tune them as you try; it is greyed out when nothing has changed. **OK** applies and closes, **Cancel** closes without applying anything not yet applied.
 
 Settings are saved in `%APPDATA%\WinGestures\settings.ini`. Delete that file to go back to defaults.
 
@@ -86,7 +88,7 @@ WinGestures sends many small wheel steps for smooth scrolling. Modern apps (brow
 Windows sends the wheel to the window under the pointer when *Settings → Bluetooth & devices → Mouse → Scroll inactive windows when hovering over them* is on (the default). Otherwise it goes to the focused window.
 
 **The pointer seems frozen.**
-While Forward (or Back, before a swipe fires) is held, the pointer is deliberately held at the anchor. It is released the moment you let go. If a release is ever lost (for example the mouse disconnects mid-gesture), click any other mouse button, which cancels the gesture. Gestures are also cancelled automatically when you lock the PC, it goes to sleep, you disable WinGestures, or Windows stops delivering input to it.
+While Forward or Back is held, the pointer is deliberately held where you pressed. It is released the moment you let go. If a release is ever lost (for example the mouse disconnects mid-gesture), click any other mouse button, which cancels the gesture. Gestures are also cancelled automatically when you lock the PC, it goes to sleep, you disable WinGestures, or Windows stops delivering input to it.
 
 **Swiping switches desktops the "wrong" way.**
 Tick **Invert desktop direction** in Settings.

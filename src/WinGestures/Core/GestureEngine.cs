@@ -19,8 +19,6 @@ namespace WinGestures.Core
         TaskView,
         DesktopLeft,
         DesktopRight,
-        /// <summary>The pointer no longer needs to be held at the anchor.</summary>
-        ReleasePointer,
     }
 
     public struct GestureAction
@@ -117,7 +115,7 @@ namespace WinGestures.Core
                         case SwipeResult.DesktopLeft: output.Add(new GestureAction(GestureActionKind.DesktopLeft, GestureButton.Back)); break;
                         case SwipeResult.DesktopRight: output.Add(new GestureAction(GestureActionKind.DesktopRight, GestureButton.Back)); break;
                     }
-                    output.Add(new GestureAction(GestureActionKind.ReleasePointer, GestureButton.Back));
+                    // The pointer stays held at the anchor until Back is released.
                     return;
                 case GestureState.Scrolling:
                     bool wasIn = _scroll.InDeadZone;

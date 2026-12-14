@@ -17,11 +17,14 @@ namespace WinGestures.Core
         /// <summary>Longest time step a single tick may account for, so a stalled timer never causes a burst.</summary>
         public const double MaxTickSeconds = 0.05;
 
-        /// <summary>Notches per second at 1 logical pixel beyond the dead zone (before the exponent), at 100 % speed.</summary>
-        public const double BaseGain = 0.0027;
+        /// <summary>
+        /// Notches per second at 1 logical pixel beyond the dead zone (before the exponent), at 100 % speed.
+        /// With <see cref="Exponent"/> this gives about 0.4 notches/s at 10 px, 1.8 at 30 px and 4.8 at 60 px.
+        /// </summary>
+        public const double BaseGain = 0.0154;
 
-        /// <summary>Speed grows with distance to this power: slow and precise near the anchor.</summary>
-        public const double Exponent = 1.5;
+        /// <summary>Speed grows with distance to this power: precise near the anchor, but quick to respond.</summary>
+        public const double Exponent = 1.4;
 
         private readonly double _scale;
         private readonly double _deadZone;      // physical pixels

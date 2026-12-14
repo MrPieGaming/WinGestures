@@ -43,7 +43,7 @@ namespace WinGestures.Tests
         {
             _engine.ButtonDown(GestureButton.Back, _settings, 1.0, _out);
             for (int i = 0; i < 10; i++) _engine.Move(-10, 1, _out);
-            Assert.Equal(new[] { GestureActionKind.DesktopRight, GestureActionKind.ReleasePointer }, Kinds());
+            Assert.Equal(new[] { GestureActionKind.DesktopRight }, Kinds());
             _out.Clear();
             _engine.ButtonUp(GestureButton.Back, _out);
             Assert.Empty(_out);
@@ -66,7 +66,7 @@ namespace WinGestures.Tests
             _engine.ButtonDown(GestureButton.Back, _settings, 1.0, _out);
             _engine.Move(0, 100, _out);
             _engine.ButtonUp(GestureButton.Back, _out);
-            Assert.Equal(new[] { GestureActionKind.ReleasePointer }, Kinds());
+            Assert.Empty(_out);
         }
 
         [Fact]

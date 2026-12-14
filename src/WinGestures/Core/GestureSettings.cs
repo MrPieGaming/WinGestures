@@ -23,7 +23,15 @@ namespace WinGestures.Core
         public int ScrollSpeedPercent { get; set; } = 100;
 
         /// <summary>Speed cap, in wheel notches (120 units) per second.</summary>
-        public double MaxScrollSpeed { get; set; } = 5;
+        public double MaxScrollSpeed { get; set; } = DefaultMaxScrollSpeed;
+
+        public const double DefaultMaxScrollSpeed = 15;
+
+        /// <summary>Default speed cap of settings files written by version 1 (no SettingsVersion key).</summary>
+        public const double Version1DefaultMaxScrollSpeed = 5;
+
+        /// <summary>Format version written to the settings file.</summary>
+        public const int CurrentSettingsVersion = 2;
 
         /// <summary>Radius around the anchor, in logical pixels, where no scrolling happens.</summary>
         public int DeadZone { get; set; } = 10;
@@ -52,7 +60,7 @@ namespace WinGestures.Core
         public GestureSettings Normalize()
         {
             ScrollSpeedPercent = Clamp(ScrollSpeedPercent, MinScrollSpeedPercent, MaxScrollSpeedPercent);
-            if (double.IsNaN(MaxScrollSpeed) || double.IsInfinity(MaxScrollSpeed)) MaxScrollSpeed = 5;
+            if (double.IsNaN(MaxScrollSpeed) || double.IsInfinity(MaxScrollSpeed)) MaxScrollSpeed = DefaultMaxScrollSpeed;
             MaxScrollSpeed = Math.Max(MinMaxScrollSpeed, Math.Min(MaxMaxScrollSpeed, MaxScrollSpeed));
             DeadZone = Clamp(DeadZone, MinDeadZone, MaxDeadZone);
             SwipeDistance = Clamp(SwipeDistance, MinSwipeDistance, MaxSwipeDistance);
@@ -70,6 +78,7 @@ namespace WinGestures.Core
             var c = CultureInfo.InvariantCulture;
             var sb = new StringBuilder();
             sb.AppendLine("# WinGestures settings");
+            sb.AppendLine("SettingsVersion=" + CurrentSettingsVersion.ToString(c));
             sb.AppendLine("Enabled=" + Enabled.ToString(c).ToLowerInvariant());
             sb.AppendLine("ScrollSpeedPercent=" + ScrollSpeedPercent.ToString(c));
             sb.AppendLine("MaxScrollSpeed=" + MaxScrollSpeed.ToString("0.###", c));
@@ -107,6 +116,11 @@ namespace WinGestures.Core
             s.InvertDesktopDirection = GetBool(values, "InvertDesktopDirection", s.InvertDesktopDirection);
             s.SwipeDistance = GetInt(values, "SwipeDistance", s.SwipeDistance);
             s.DebugLogging = GetBool(values, "DebugLogging", s.DebugLogging);
+
+            // Version 1 saved every value on first run, so its old default speed cap would stick
+            // forever. A file still holding exactly that default gets the new default instead.
+            int version = GetInt(values, "SettingsVersion", 1);
+            if (version < 2 && s.MaxScrollSpeed == Version1DefaultMaxScrollSpeed) s.MaxScrollSpeed = DefaultMaxScrollSpeed;
             return s.Normalize();
         }
 

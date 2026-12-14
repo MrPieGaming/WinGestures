@@ -278,10 +278,9 @@ namespace WinGestures.App
                     case GestureActionKind.TaskView: ok = InputSender.TaskView(); break;
                     case GestureActionKind.DesktopLeft: ok = InputSender.SwitchDesktop(false); break;
                     case GestureActionKind.DesktopRight: ok = InputSender.SwitchDesktop(true); break;
-                    case GestureActionKind.ReleasePointer: _filter.ReleasePointer(a.Button); break;
                 }
                 if (!ok) Logger.Info(a + " was blocked by Windows (an elevated window may have focus)");
-                else if (a.Kind != GestureActionKind.ReleasePointer) Logger.Debug("sent " + a);
+                else Logger.Debug("sent " + a);
             }
             actions.Clear();
         }

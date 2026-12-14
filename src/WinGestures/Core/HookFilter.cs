@@ -127,15 +127,6 @@ namespace WinGestures.Core
             }
         }
 
-        /// <summary>Stops holding the pointer for the given gesture (after a swipe has fired).</summary>
-        public void ReleasePointer(GestureButton button)
-        {
-            lock (_gate)
-            {
-                if (_active == button) _freezePointer = false;
-            }
-        }
-
         /// <summary>
         /// Ends the active gesture. The pending release of the button is still swallowed when it
         /// arrives, so the application never sees a release without a press.

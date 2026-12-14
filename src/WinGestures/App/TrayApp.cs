@@ -76,6 +76,16 @@ namespace WinGestures.App
         {
             _settings.Enabled = !_settings.Enabled;
             ApplySettings(_settings);
+            if (_settingsForm != null && !_settingsForm.IsDisposed) _settingsForm.SetAppliedBaseline(_settings);
+        }
+
+        /// <summary>Apply or OK in the settings window. Enabled is owned by the tray menu.</summary>
+        private void ApplyFromSettingsForm(GestureSettings settings)
+        {
+            var s = settings.Clone();
+            s.Enabled = _settings.Enabled;
+            ApplySettings(s);
+            Logger.Info("settings applied");
         }
 
         private void ApplySettings(GestureSettings settings)
@@ -132,10 +142,11 @@ namespace WinGestures.App
                 return;
             }
             _settingsForm = new SettingsForm(_settings, _iconOn);
+            _settingsForm.Applied += ApplyFromSettingsForm;
             _settingsForm.FormClosed += (s, e) =>
             {
                 var form = (SettingsForm)s;
-                if (form.DialogResult == DialogResult.OK && !_exiting) ApplySettings(form.Result);
+                if (form.DialogResult == DialogResult.OK && !_exiting) ApplyFromSettingsForm(form.Result);
                 _settingsForm = null;
             };
             _settingsForm.Show();

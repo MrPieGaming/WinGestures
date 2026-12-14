@@ -138,12 +138,33 @@ namespace WinGestures.Tests
             Assert.Equal(m1.Velocity, m2.Velocity, 6);
         }
 
+        private static double NotchesPerSecondAt(double pixelsPastDeadZone)
+        {
+            var s = new GestureSettings();
+            var m = new ScrollModel(s, 1.0);
+            m.AddMovement(s.DeadZone + pixelsPastDeadZone);
+            return Math.Abs(m.Velocity) / ScrollModel.WheelDelta;
+        }
+
         [Fact]
-        public void DefaultsAreSlow()
+        public void DefaultsCreepNearTheAnchor()
+        {
+            Assert.InRange(NotchesPerSecondAt(10), 0.2, 0.6);
+        }
+
+        [Fact]
+        public void DefaultsRespondQuickly()
+        {
+            Assert.InRange(NotchesPerSecondAt(30), 1.5, 2.2);
+            Assert.InRange(NotchesPerSecondAt(60), 4.0, 5.5);
+        }
+
+        [Fact]
+        public void DefaultCapIsReachedWithinComfortableReach()
         {
             var m = new ScrollModel(new GestureSettings(), 1.0);
-            m.AddMovement(40); // 30 px past the dead zone
-            Assert.InRange(Math.Abs(m.Velocity) / 120.0, 0.1, 1.0); // under one notch per second
+            Assert.InRange(m.MaxDistance - m.DeadZonePixels, 110, 160);
+            Assert.Equal(GestureSettings.DefaultMaxScrollSpeed, NotchesPerSecondAt(1000), 6);
         }
     }
 }

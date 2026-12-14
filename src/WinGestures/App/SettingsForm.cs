@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 using WinGestures.Core;
 
@@ -16,6 +17,8 @@ namespace WinGestures.App
         private readonly CheckBox _invertDesktop;
         private readonly CheckBox _debugLog;
         private readonly GestureSettings _original;
+        private readonly Button _apply;
+        private GestureSettings _applied; // what is currently in effect; Apply is enabled when the form differs
 
         public GestureSettings Result { get; private set; }
 
@@ -70,11 +73,15 @@ namespace WinGestures.App
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 12, 0, 0),
             };
+            _apply = new Button { Text = "Apply", AutoSize = true, Enabled = false };
+            _apply.Click += (s, e) => ApplyNow();
             var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
             var ok = new Button { Text = "OK", AutoSize = true };
             ok.Click += (s, e) => { Result = Collect(); DialogResult = DialogResult.OK; Close(); };
             var defaults = new Button { Text = "Restore defaults", AutoSize = true };
-            defaults.Click += (s, e) => Fill(new GestureSettings { Enabled = _original.Enabled });
+            defaults.Click += (s, e) => Fill(new GestureSettings());
+            // Right to left: Apply ends up rightmost, as in standard Windows dialogs.
+            buttons.Controls.Add(_apply);
             buttons.Controls.Add(cancel);
             buttons.Controls.Add(ok);
             buttons.Controls.Add(defaults);
@@ -86,6 +93,74 @@ namespace WinGestures.App
             AcceptButton = ok;
             CancelButton = cancel;
             Fill(settings);
+            _applied = settings.Clone().Normalize();
+
+            foreach (var n in new[] { _scrollSpeed, _maxSpeed, _deadZone, _swipeDistance })
+            {
+                var number = n;
+                number.ValueChanged += (s, e) => { number.Tag = number.Value; UpdateApplyButton(); };
+                number.TextChanged += (s, e) => UpdateApplyButton(); // while typing, before the value is committed
+            }
+            foreach (var c in new[] { _invertScroll, _invertDesktop, _debugLog })
+                c.CheckedChanged += (s, e) => UpdateApplyButton();
+            UpdateApplyButton();
+        }
+
+        /// <summary>Raised when Apply is clicked, with the settings to apply. The window stays open.</summary>
+        public event Action<GestureSettings> Applied;
+
+        /// <summary>
+        /// Called by the owner when the applied settings change from outside (for example
+        /// Enabled from the tray menu), so Apply compares against the right baseline.
+        /// </summary>
+        public void SetAppliedBaseline(GestureSettings settings)
+        {
+            _applied = settings.Clone().Normalize();
+            _original.Enabled = _applied.Enabled;
+            UpdateApplyButton();
+        }
+
+        private void ApplyNow()
+        {
+            var s = Collect(); // reading Value commits any number still being typed
+            _applied = s.Clone();
+            var handler = Applied;
+            if (handler != null) handler(s);
+            UpdateApplyButton();
+        }
+
+        private void UpdateApplyButton()
+        {
+            if (_apply == null || _applied == null) return;
+            _apply.Enabled = Peek().ToText() != _applied.ToText();
+        }
+
+        /// <summary>
+        /// The settings as currently shown, without committing a number that is still being typed
+        /// (committing would rewrite the box mid-edit).
+        /// </summary>
+        private GestureSettings Peek()
+        {
+            var s = _applied.Clone();
+            s.ScrollSpeedPercent = (int)PeekNumber(_scrollSpeed);
+            s.MaxScrollSpeed = (double)PeekNumber(_maxSpeed);
+            s.DeadZone = (int)PeekNumber(_deadZone);
+            s.SwipeDistance = (int)PeekNumber(_swipeDistance);
+            s.InvertScroll = _invertScroll.Checked;
+            s.InvertDesktopDirection = _invertDesktop.Checked;
+            s.DebugLogging = _debugLog.Checked;
+            return s.Normalize();
+        }
+
+        private static decimal PeekNumber(NumericUpDown n)
+        {
+            decimal v;
+            if (decimal.TryParse(n.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out v))
+            {
+                v = Math.Max(n.Minimum, Math.Min(n.Maximum, v));
+                return Math.Round(v, n.DecimalPlaces);
+            }
+            return n.Tag is decimal ? (decimal)n.Tag : n.Minimum;
         }
 
         private void Fill(GestureSettings s)
@@ -98,6 +173,8 @@ namespace WinGestures.App
             _invertScroll.Checked = s.InvertScroll;
             _invertDesktop.Checked = s.InvertDesktopDirection;
             _debugLog.Checked = s.DebugLogging;
+            foreach (var n in new[] { _scrollSpeed, _maxSpeed, _deadZone, _swipeDistance }) n.Tag = n.Value;
+            UpdateApplyButton();
         }
 
         private GestureSettings Collect()
