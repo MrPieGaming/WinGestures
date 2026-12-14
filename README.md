@@ -1,0 +1,140 @@
+# WinGestures
+
+Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works with any mouse that has Back and Forward side buttons).
+
+- **Hold Back (lower thumb button) and swipe**
+  - **up**: Task View (Win+Tab)
+  - **left / right**: switch virtual desktop (Win+Ctrl+Arrow). By default swiping **left** goes to the desktop on the **right**, like macOS natural swiping.
+  - **down**: nothing
+  - One action per press.
+- **Hold Forward (upper thumb button) to scroll from an anchor**
+  - Where you press becomes an invisible anchor. Move below it to scroll down, above it to scroll up.
+  - It keeps scrolling while you hold the mouse away from the anchor, even without moving. Further away = faster, up to a cap.
+  - A small dead zone around the anchor stops scrolling. Releasing the button stops at once. No momentum.
+  - The pointer stays put at the anchor, so the same window keeps scrolling.
+- **Just click** Back or Forward (press and release without swiping or leaving the dead zone) and you get a normal Back / Forward click.
+- Everything else your mouse does passes through untouched.
+
+It is a single small `.exe` (.NET Framework 4.8, which is built into Windows 10 and 11). No installer, no admin rights, no network access.
+
+## Download
+
+1. Open the [latest release](../../releases/latest) and download **WinGestures.exe**.
+2. Put it somewhere permanent, for example `C:\Users\<you>\Apps\WinGestures\WinGestures.exe`. (If you use **Start with Windows**, it remembers this location; if you move the exe later, just run it once from the new place.)
+
+## First run
+
+Double-click `WinGestures.exe`.
+
+The exe is not code-signed, so the first time Windows may show **"Windows protected your PC"** (SmartScreen):
+
+1. Click **More info**.
+2. Click **Run anyway**.
+
+If instead nothing seems to happen, or Windows says the file is blocked: right-click the exe → **Properties** → tick **Unblock** at the bottom → **OK**, then run it again.
+
+WinGestures then sits in the notification area (bottom right; you may need to click **^** to see it, and you can drag it onto the taskbar to keep it visible). A short notice appears the first time.
+
+### Keychron Launcher
+
+Leave the two thumb buttons on their **default Back and Forward** functions in Keychron Launcher (or any other mouse software). WinGestures listens for the standard Back (XButton1) and Forward (XButton2) buttons; if they are remapped to keys or macros, it never sees them.
+
+## Tray menu
+
+Right-click the tray icon:
+
+| Item | What it does |
+| --- | --- |
+| **Enabled** | Turns all gestures on or off. When off, the icon is greyed and the mouse behaves exactly as without WinGestures (the hook is removed). |
+| **Settings...** | Opens the settings window (also: left-click the icon). |
+| **Start with Windows** | Starts WinGestures when you sign in (per-user, no admin needed). |
+| **Open log folder** | Opens `%APPDATA%\WinGestures\logs`. |
+| **Exit** | Stops WinGestures. |
+
+Only one copy runs at a time; starting it again just tells you it is already running.
+
+## Settings
+
+| Setting | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| Scroll speed | 100 % | 10–400 % | How quickly the scroll speed grows as you move away from the anchor. |
+| Maximum scroll speed | 5 notches/s | 0.5–40 | Speed cap. One notch = one click of a normal scroll wheel (usually 3 lines). |
+| Dead zone | 10 px | 2–100 | No scrolling within this distance of the anchor. |
+| Invert scroll direction | off | | On: moving the mouse down scrolls up. |
+| Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
+| Invert desktop direction | off | | Off = natural (swipe left → desktop on the right). On: swipe left → desktop on the left. |
+| Debug logging | off | | Writes button and gesture events to the log. Never logs keyboard input. |
+
+Distances are in logical pixels and are scaled for each monitor's display scaling, so they feel the same on a 100 % and a 200 % monitor.
+
+Scroll speed grows with distance (to the power 1.5), so near the anchor it creeps slowly and further out it speeds up until the cap. With the defaults, 30 px past the dead zone is about half a notch per second; the cap of 5 notches per second is reached about 150 px out. Moving further does not build up anything: the offset stops at that distance, so moving back towards the anchor slows down or reverses straight away.
+
+Settings are saved in `%APPDATA%\WinGestures\settings.ini`. Delete that file to go back to defaults.
+
+## Troubleshooting
+
+**Nothing happens when I hold a thumb button.**
+Check the tray icon is in colour (enabled). Make sure the buttons are plain Back/Forward in Keychron Launcher and in any other mouse software (Logi Options+, etc.), and that no other tool (AutoHotkey script, X-Mouse Button Control) is grabbing them. Turn on **Debug logging**, try again, and look in the log: every press should show up as `Back down` / `Forward down`.
+
+**Gestures don't work over some windows (Task Manager, Registry Editor, installers, apps "Run as administrator").**
+Windows does not let a normal program see or send input to windows that run with administrator rights. Over those windows the thumb buttons simply act as normal Back/Forward, and swipes/scrolling started elsewhere may not reach them. If you need gestures there too, run WinGestures itself as administrator (right-click → Run as administrator; to start it elevated at sign-in, create a Task Scheduler task with "Run with highest privileges" instead of using Start with Windows).
+
+**Scrolling is jumpy in some old programs.**
+WinGestures sends many small wheel steps for smooth scrolling. Modern apps (browsers, Office, Explorer, most Electron/UWP apps) use them directly. Some older programs collect them and only move a full notch (3 lines) at a time.
+
+**The wrong window scrolls.**
+Windows sends the wheel to the window under the pointer when *Settings → Bluetooth & devices → Mouse → Scroll inactive windows when hovering over them* is on (the default). Otherwise it goes to the focused window.
+
+**The pointer seems frozen.**
+While Forward (or Back, before a swipe fires) is held, the pointer is deliberately held at the anchor. It is released the moment you let go. If a release is ever lost (for example the mouse disconnects mid-gesture), click any other mouse button, which cancels the gesture. Gestures are also cancelled automatically when you lock the PC, it goes to sleep, you disable WinGestures, or Windows stops delivering input to it.
+
+**Swiping switches desktops the "wrong" way.**
+Tick **Invert desktop direction** in Settings.
+
+**Swiping does nothing.**
+You need more than one virtual desktop to switch (Win+Tab → New desktop). Swipe further, or lower **Swipe distance**.
+
+**A gesture fires when I just wanted to click.**
+Raise **Swipe distance** (Back) or **Dead zone** (Forward).
+
+**I want it gone.**
+Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%APPDATA%\WinGestures`.
+
+### Logs
+
+`%APPDATA%\WinGestures\logs\WinGestures.log` always records start-up, errors and events like sleep/resume and hook reinstalls. Button and gesture events are added only when **Debug logging** is on. The log is capped at about 1 MB (one older file is kept). WinGestures never logs keyboard input and never connects to the network.
+
+## How it works
+
+- A low-level mouse hook (`WH_MOUSE_LL`) runs on its own high-priority thread. The callback only decides whether to block the event and queues a small record; all real work happens on a separate worker thread, so Windows never times out (and silently drops) the hook.
+- Thumb-button presses are held back. When you release without a gesture, WinGestures sends the normal click itself with `SendInput`.
+- While a button is held, pointer movement is blocked (so the pointer stays at the anchor) and measured instead.
+- Anchor scrolling runs on a timer (about 125 Hz while scrolling) and sends wheel deltas smaller than 120, carrying the fractions between steps.
+- Everything WinGestures injects is tagged, and the hook ignores its own input.
+- While a gesture is held, WinGestures sends itself a tagged 1-pixel "heartbeat" move twice a second, which its hook swallows. If the hook stops seeing heartbeats (lock screen, hook removed by Windows), the gesture is cancelled and the hook is reinstalled, so scrolling can never run away.
+- The hook is reinstalled after resume from sleep and after unlocking. Key combinations are sent as one atomic press-and-release batch, so no modifier key can stay down.
+- Per-monitor DPI aware (v2): positions are physical pixels and distances are scaled by the DPI of the monitor where the gesture starts.
+
+The gesture and scroll logic (`src/WinGestures/Core`) has no Win32 code and is covered by unit tests. The Win32 parts are in `src/WinGestures/Native`, the tray app in `src/WinGestures/App`.
+
+## Building
+
+Requires Windows, the .NET SDK (6 or later) and an internet connection for NuGet packages:
+
+```powershell
+dotnet build WinGestures.sln -c Release
+dotnet test tests\WinGestures.Tests\WinGestures.Tests.csproj -c Release --no-build
+```
+
+The exe is `src\WinGestures\bin\Release\net48\WinGestures.exe`.
+
+`tests\WinGestures.E2E` is an end-to-end check that injects synthetic thumb-button input into a running WinGestures and watches what it sends back. It moves the pointer, switches desktops and opens Task View, so it is meant for CI, not your own desktop.
+
+GitHub Actions (`.github/workflows/build.yml`) builds, runs the unit tests, starts the exe and checks it stays running, runs the end-to-end check, and on a `v*` tag publishes a release with `WinGestures.exe`. To release a new version:
+
+```powershell
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+The icon is generated by `tools\make-icon.ps1`.

@@ -1,0 +1,334 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using WinGestures.Core;
+using WinGestures.Native;
+
+namespace WinGestures.App
+{
+    /// <summary>
+    /// Wires the low-level hook to the gesture engine.
+    ///
+    /// Hook thread: <see cref="OnHook"/> asks <see cref="HookFilter"/> whether to swallow the
+    /// event, queues a small record and returns. Nothing else happens in the callback.
+    ///
+    /// Worker thread: drains the queue into <see cref="GestureEngine"/>, sends the resulting
+    /// input with SendInput, drives anchor scrolling from a timer and checks the hook heartbeat.
+    /// </summary>
+    internal sealed class GestureService : IDisposable
+    {
+        private const int ScrollTickMs = 8;
+        private const int ActiveCheckMs = 100;
+
+        private enum EventKind { ButtonDown, ButtonUp, Move, HookCancel, CancelAll }
+
+        private struct QueuedEvent
+        {
+            public EventKind Kind;
+            public GestureButton Button;
+            public int X, Y;
+            public string Reason;
+        }
+
+        private readonly HookFilter _filter = new HookFilter();
+        private readonly GestureEngine _engine = new GestureEngine();
+        private readonly HeartbeatMonitor _heartbeat = new HeartbeatMonitor();
+        private readonly ConcurrentQueue<QueuedEvent> _queue = new ConcurrentQueue<QueuedEvent>();
+        private readonly AutoResetEvent _signal = new AutoResetEvent(false);
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly MouseHook _hook;
+        private readonly object _hookGate = new object();
+        private Thread _worker;
+        private volatile bool _stopping;
+        private volatile GestureSettings _settings;
+        private long _heartbeatsSeen;
+        private bool _highResTimer;
+        private int _anchorX, _anchorY;
+
+        public GestureService(GestureSettings settings)
+        {
+            _settings = settings.Clone().Normalize();
+            _engine.Log = Logger.Debug;
+            _hook = new MouseHook(OnHook, Logger.Info);
+        }
+
+        public bool IsHookInstalled { get { return _hook.IsInstalled; } }
+
+        public void Start()
+        {
+            _stopping = false;
+            _worker = new Thread(WorkerLoop)
+            {
+                Name = "WinGestures worker",
+                IsBackground = true,
+                Priority = ThreadPriority.AboveNormal,
+            };
+            _worker.Start();
+            if (_settings.Enabled) EnableHook();
+        }
+
+        public void UpdateSettings(GestureSettings settings)
+        {
+            var s = settings.Clone().Normalize();
+            _settings = s; // read by the worker at the start of each gesture
+            if (s.Enabled) EnableHook();
+            else DisableHook("disabled");
+        }
+
+        /// <summary>Stops any gesture right away (session lock, sleep...).</summary>
+        public void CancelAll(string reason)
+        {
+            _filter.Cancel();
+            _queue.Enqueue(new QueuedEvent { Kind = EventKind.CancelAll, Reason = reason });
+            _signal.Set();
+        }
+
+        /// <summary>Cancels any gesture and installs the hook again (resume, unlock).</summary>
+        public void Refresh(string reason)
+        {
+            CancelAll(reason);
+            if (!_settings.Enabled) return;
+            lock (_hookGate)
+            {
+                if (_hook.IsInstalled)
+                {
+                    _filter.Reset();
+                    _hook.Reinstall();
+                    Logger.Info("reinstalling mouse hook: " + reason);
+                }
+                else
+                {
+                    EnableHook();
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            // Hook first, so nothing new is swallowed; then the worker, which stops any scrolling.
+            DisableHook("exit");
+            _stopping = true;
+            _signal.Set();
+            if (_worker != null && !_worker.Join(3000)) Logger.Error("worker thread did not stop in time");
+            SetHighResTimer(false);
+        }
+
+        private void EnableHook()
+        {
+            lock (_hookGate)
+            {
+                if (_hook.IsInstalled) return;
+                _filter.Reset();
+                _filter.Enabled = true;
+                _hook.Stop();
+                _hook.Start(); // throws if SetWindowsHookEx fails
+                Logger.Info("mouse hook installed");
+            }
+        }
+
+        private void DisableHook(string reason)
+        {
+            lock (_hookGate)
+            {
+                _filter.Enabled = false;
+                CancelAll(reason);
+                if (!_hook.IsInstalled) return;
+                _hook.Stop();
+                Logger.Info("mouse hook removed (" + reason + ")");
+            }
+        }
+
+        // ---- Hook thread: keep this minimal. ----
+
+        private bool OnHook(int message, ref NativeMethods.MSLLHOOKSTRUCT data)
+        {
+            MouseEventKind kind;
+            GestureButton button = GestureButton.None;
+            switch (message)
+            {
+                case NativeMethods.WM_MOUSEMOVE:
+                    kind = MouseEventKind.Move;
+                    break;
+                case NativeMethods.WM_XBUTTONDOWN:
+                case NativeMethods.WM_XBUTTONUP:
+                    kind = message == NativeMethods.WM_XBUTTONDOWN ? MouseEventKind.XButtonDown : MouseEventKind.XButtonUp;
+                    int x = (int)(data.mouseData >> 16);
+                    button = x == NativeMethods.XBUTTON1 ? GestureButton.Back : x == NativeMethods.XBUTTON2 ? GestureButton.Forward : GestureButton.None;
+                    break;
+                case NativeMethods.WM_LBUTTONDOWN:
+                case NativeMethods.WM_RBUTTONDOWN:
+                case NativeMethods.WM_MBUTTONDOWN:
+                    kind = MouseEventKind.OtherButtonDown;
+                    break;
+                default:
+                    kind = MouseEventKind.Other;
+                    break;
+            }
+
+            bool own = (data.flags & NativeMethods.LLMHF_INJECTED) != 0 && InputSender.IsOwnTag(data.dwExtraInfo);
+            var decision = _filter.Decide(kind, button, own, own && InputSender.IsHeartbeat(data.dwExtraInfo));
+
+            switch (decision.Notify)
+            {
+                case HookNotify.None:
+                    break;
+                case HookNotify.Heartbeat:
+                    Interlocked.Increment(ref _heartbeatsSeen);
+                    break;
+                default:
+                    EventKind k = decision.Notify == HookNotify.ButtonDown ? EventKind.ButtonDown
+                        : decision.Notify == HookNotify.ButtonUp ? EventKind.ButtonUp
+                        : decision.Notify == HookNotify.Move ? EventKind.Move
+                        : EventKind.HookCancel;
+                    _queue.Enqueue(new QueuedEvent { Kind = k, Button = button, X = data.pt.X, Y = data.pt.Y });
+                    _signal.Set();
+                    break;
+            }
+            return decision.Swallow;
+        }
+
+        // ---- Worker thread. ----
+
+        private void WorkerLoop()
+        {
+            var actions = new List<GestureAction>();
+            double lastTick = Now;
+            while (!_stopping)
+            {
+                int wait = _engine.State == GestureState.Scrolling ? ScrollTickMs
+                    : _engine.IsActive ? ActiveCheckMs
+                    : Timeout.Infinite;
+                _signal.WaitOne(wait);
+                if (_stopping) break;
+
+                try
+                {
+                    QueuedEvent e;
+                    while (_queue.TryDequeue(out e))
+                    {
+                        Handle(e, actions);
+                        Execute(actions);
+                    }
+
+                    double now = Now;
+                    if (_engine.IsActive) CheckHeartbeat(now);
+
+                    if (_engine.State == GestureState.Scrolling)
+                    {
+                        int delta = _engine.Tick(now - lastTick);
+                        if (delta != 0 && !InputSender.Wheel(delta)) Logger.Debug("wheel input was blocked");
+                    }
+                    lastTick = now;
+                    SetHighResTimer(_engine.State == GestureState.Scrolling);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("worker error, cancelling gesture", ex);
+                    _engine.Cancel("error");
+                    _filter.Cancel();
+                    actions.Clear();
+                }
+            }
+
+            _engine.Cancel("stopping");
+            _filter.Cancel();
+            SetHighResTimer(false);
+        }
+
+        private double Now { get { return _clock.Elapsed.TotalSeconds; } }
+
+        private void Handle(QueuedEvent e, List<GestureAction> actions)
+        {
+            switch (e.Kind)
+            {
+                case EventKind.ButtonDown:
+                    _anchorX = e.X;
+                    _anchorY = e.Y;
+                    _engine.ButtonDown(e.Button, _settings, DpiScaleAt(e.X, e.Y), actions);
+                    _heartbeat.Start(Now, Interlocked.Read(ref _heartbeatsSeen));
+                    break;
+                case EventKind.Move:
+                    // The pointer is held at the anchor, so each event's position minus the anchor
+                    // is the movement since the previous event.
+                    if (_engine.IsActive) _engine.Move(e.X - _anchorX, e.Y - _anchorY, actions);
+                    break;
+                case EventKind.ButtonUp:
+                    _engine.ButtonUp(e.Button, actions);
+                    break;
+                case EventKind.HookCancel:
+                    _engine.Cancel("another mouse button was pressed");
+                    break;
+                case EventKind.CancelAll:
+                    _engine.Cancel(e.Reason ?? "cancelled");
+                    _filter.Cancel();
+                    break;
+            }
+        }
+
+        private void Execute(List<GestureAction> actions)
+        {
+            foreach (var a in actions)
+            {
+                bool ok = true;
+                switch (a.Kind)
+                {
+                    case GestureActionKind.Click: ok = InputSender.Click(a.Button); break;
+                    case GestureActionKind.TaskView: ok = InputSender.TaskView(); break;
+                    case GestureActionKind.DesktopLeft: ok = InputSender.SwitchDesktop(false); break;
+                    case GestureActionKind.DesktopRight: ok = InputSender.SwitchDesktop(true); break;
+                    case GestureActionKind.ReleasePointer: _filter.ReleasePointer(a.Button); break;
+                }
+                if (!ok) Logger.Info(a + " was blocked by Windows (an elevated window may have focus)");
+                else if (a.Kind != GestureActionKind.ReleasePointer) Logger.Debug("sent " + a);
+            }
+            actions.Clear();
+        }
+
+        private void CheckHeartbeat(double now)
+        {
+            switch (_heartbeat.Update(now, Interlocked.Read(ref _heartbeatsSeen)))
+            {
+                case HeartbeatStatus.SendNow:
+                    InputSender.Heartbeat();
+                    _heartbeat.MarkSent(now);
+                    break;
+                case HeartbeatStatus.Lost:
+                    Logger.Info("the mouse hook stopped receiving input during a gesture; cancelling and reinstalling it");
+                    _engine.Cancel("hook heartbeat lost");
+                    _filter.Cancel();
+                    lock (_hookGate)
+                    {
+                        if (_hook.IsInstalled) _hook.Reinstall();
+                    }
+                    break;
+            }
+        }
+
+        private void SetHighResTimer(bool on)
+        {
+            if (on == _highResTimer) return;
+            if (on) NativeMethods.timeBeginPeriod(1);
+            else NativeMethods.timeEndPeriod(1);
+            _highResTimer = on;
+        }
+
+        /// <summary>Scale factor (1.0 = 96 DPI) of the monitor containing the given physical point.</summary>
+        private static double DpiScaleAt(int x, int y)
+        {
+            try
+            {
+                var monitor = NativeMethods.MonitorFromPoint(new NativeMethods.POINT { X = x, Y = y }, NativeMethods.MONITOR_DEFAULTTONEAREST);
+                uint dpiX, dpiY;
+                if (monitor != IntPtr.Zero && NativeMethods.GetDpiForMonitor(monitor, NativeMethods.MDT_EFFECTIVE_DPI, out dpiX, out dpiY) == 0 && dpiX > 0)
+                    return dpiX / 96.0;
+            }
+            catch (Exception)
+            {
+                // shcore.dll missing (pre-Windows 8.1): fall through.
+            }
+            return 1.0;
+        }
+    }
+}

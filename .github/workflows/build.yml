@@ -1,0 +1,82 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $v = '1.0.0'
+          if ('${{ github.ref }}' -like 'refs/tags/v*') { $v = '${{ github.ref_name }}'.TrimStart('v') }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "Version: $v"
+
+      - name: Build
+        run: dotnet build WinGestures.sln -c Release -p:Version=${{ steps.version.outputs.version }}
+
+      - name: Unit tests
+        run: dotnet test tests/WinGestures.Tests/WinGestures.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Start WinGestures.exe and check it stays running
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'src/WinGestures/bin/Release/net48/WinGestures.exe'
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "WinGestures.exe exited early with code $($p.ExitCode)" }
+          $log = Join-Path $env:APPDATA 'WinGestures\logs\WinGestures.log'
+          Get-Content $log
+          if (-not (Select-String -Path $log -Pattern 'mouse hook installed' -Quiet)) { throw 'mouse hook was not installed' }
+          "WinGestures.exe (PID $($p.Id)) is running after 15 s with its mouse hook installed."
+          "WG_PID=$($p.Id)" >> $env:GITHUB_ENV
+
+      - name: End-to-end test with synthetic input
+        run: tests/WinGestures.E2E/bin/Release/net48/WinGestures.E2E.exe
+
+      - name: Check it is still running, then stop it
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Get-Process -Id $env:WG_PID -ErrorAction SilentlyContinue
+          $log = Join-Path $env:APPDATA 'WinGestures\logs\WinGestures.log'
+          if (Test-Path $log) { Get-Content $log }
+          if (-not $p) { throw 'WinGestures.exe is no longer running' }
+          "WinGestures.exe is still running after the end-to-end test."
+          Stop-Process -Id $env:WG_PID
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinGestures
+          path: src/WinGestures/bin/Release/net48/WinGestures.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = 'src/WinGestures/bin/Release/net48/WinGestures.exe'
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $notes = @"
+          Download **WinGestures.exe** below and run it. No installer, needs nothing else (Windows 10 or 11).
+
+          The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**. See the README for details.
+
+          SHA-256: ``$hash``
+          "@
+          gh release create '${{ github.ref_name }}' $exe --title 'WinGestures ${{ github.ref_name }}' --notes $notes

@@ -1,0 +1,170 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using WinGestures.Core;
+
+namespace WinGestures.App
+{
+    /// <summary>Settings window, built in code (no designer file).</summary>
+    internal sealed class SettingsForm : Form
+    {
+        private readonly NumericUpDown _scrollSpeed;
+        private readonly NumericUpDown _maxSpeed;
+        private readonly NumericUpDown _deadZone;
+        private readonly NumericUpDown _swipeDistance;
+        private readonly CheckBox _invertScroll;
+        private readonly CheckBox _invertDesktop;
+        private readonly CheckBox _debugLog;
+        private readonly GestureSettings _original;
+
+        public GestureSettings Result { get; private set; }
+
+        public SettingsForm(GestureSettings settings, Icon icon)
+        {
+            _original = settings.Clone();
+            Text = "WinGestures Settings";
+            Icon = icon;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.Font;
+            Font = SystemFonts.MessageBoxFont;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            ShowInTaskbar = true;
+            Padding = new Padding(12);
+
+            var table = new TableLayoutPanel
+            {
+                ColumnCount = 2,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill,
+            };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            AddHeader(table, "Anchor scrolling (hold Forward)");
+            _scrollSpeed = AddNumber(table, "Scroll speed (%)", GestureSettings.MinScrollSpeedPercent, GestureSettings.MaxScrollSpeedPercent, 10, 0,
+                "How quickly scrolling speeds up as you move away from the anchor.");
+            _maxSpeed = AddNumber(table, "Maximum scroll speed (notches/s)", (decimal)GestureSettings.MinMaxScrollSpeed, (decimal)GestureSettings.MaxMaxScrollSpeed, 0.5m, 1,
+                "Speed cap. One notch is one click of a normal scroll wheel.");
+            _deadZone = AddNumber(table, "Dead zone (px)", GestureSettings.MinDeadZone, GestureSettings.MaxDeadZone, 1, 0,
+                "No scrolling within this distance of the anchor.");
+            _invertScroll = AddCheck(table, "Invert scroll direction (mouse down scrolls up)");
+
+            AddHeader(table, "Desktop swipes (hold Back)");
+            _swipeDistance = AddNumber(table, "Swipe distance (px)", GestureSettings.MinSwipeDistance, GestureSettings.MaxSwipeDistance, 5, 0,
+                "How far to move while holding Back before a swipe counts.");
+            _invertDesktop = AddCheck(table, "Invert desktop direction (swipe left goes to the desktop on the left)");
+
+            AddHeader(table, "Troubleshooting");
+            _debugLog = AddCheck(table, "Debug logging of button and gesture events");
+
+            var buttons = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.RightToLeft,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 12, 0, 0),
+            };
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+            var ok = new Button { Text = "OK", AutoSize = true };
+            ok.Click += (s, e) => { Result = Collect(); DialogResult = DialogResult.OK; Close(); };
+            var defaults = new Button { Text = "Restore defaults", AutoSize = true };
+            defaults.Click += (s, e) => Fill(new GestureSettings { Enabled = _original.Enabled });
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(ok);
+            buttons.Controls.Add(defaults);
+            table.Controls.Add(buttons, 0, table.RowCount);
+            table.SetColumnSpan(buttons, 2);
+            table.RowCount++;
+
+            Controls.Add(table);
+            AcceptButton = ok;
+            CancelButton = cancel;
+            Fill(settings);
+        }
+
+        private void Fill(GestureSettings s)
+        {
+            s = s.Clone().Normalize();
+            _scrollSpeed.Value = s.ScrollSpeedPercent;
+            _maxSpeed.Value = (decimal)s.MaxScrollSpeed;
+            _deadZone.Value = s.DeadZone;
+            _swipeDistance.Value = s.SwipeDistance;
+            _invertScroll.Checked = s.InvertScroll;
+            _invertDesktop.Checked = s.InvertDesktopDirection;
+            _debugLog.Checked = s.DebugLogging;
+        }
+
+        private GestureSettings Collect()
+        {
+            var s = _original.Clone();
+            s.ScrollSpeedPercent = (int)_scrollSpeed.Value;
+            s.MaxScrollSpeed = (double)_maxSpeed.Value;
+            s.DeadZone = (int)_deadZone.Value;
+            s.SwipeDistance = (int)_swipeDistance.Value;
+            s.InvertScroll = _invertScroll.Checked;
+            s.InvertDesktopDirection = _invertDesktop.Checked;
+            s.DebugLogging = _debugLog.Checked;
+            return s.Normalize();
+        }
+
+        private static void AddHeader(TableLayoutPanel table, string text)
+        {
+            var label = new Label
+            {
+                Text = text,
+                AutoSize = true,
+                Font = new Font(SystemFonts.MessageBoxFont, FontStyle.Bold),
+                Margin = new Padding(0, table.RowCount == 0 ? 0 : 12, 0, 4),
+            };
+            table.Controls.Add(label, 0, table.RowCount);
+            table.SetColumnSpan(label, 2);
+            table.RowCount++;
+        }
+
+        private static NumericUpDown AddNumber(TableLayoutPanel table, string text, decimal min, decimal max, decimal step, int decimals, string help)
+        {
+            var label = new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(12, 6, 12, 0) };
+            var number = new NumericUpDown
+            {
+                Minimum = min,
+                Maximum = max,
+                Increment = step,
+                DecimalPlaces = decimals,
+                Width = 80,
+                Anchor = AnchorStyles.Left,
+                TextAlign = HorizontalAlignment.Right,
+            };
+            table.Controls.Add(label, 0, table.RowCount);
+            table.Controls.Add(number, 1, table.RowCount);
+            table.RowCount++;
+
+            var hint = new Label
+            {
+                Text = help,
+                AutoSize = true,
+                ForeColor = SystemColors.GrayText,
+                Margin = new Padding(12, 0, 3, 4),
+                MaximumSize = new Size(420, 0),
+            };
+            table.Controls.Add(hint, 0, table.RowCount);
+            table.SetColumnSpan(hint, 2);
+            table.RowCount++;
+            return number;
+        }
+
+        private static CheckBox AddCheck(TableLayoutPanel table, string text)
+        {
+            var check = new CheckBox { Text = text, AutoSize = true, Margin = new Padding(12, 4, 3, 4) };
+            table.Controls.Add(check, 0, table.RowCount);
+            table.SetColumnSpan(check, 2);
+            table.RowCount++;
+            return check;
+        }
+    }
+}
