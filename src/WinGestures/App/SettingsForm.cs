@@ -10,7 +10,6 @@ namespace WinGestures.App
     internal sealed class SettingsForm : Form
     {
         private readonly NumericUpDown _scrollSpeed;
-        private readonly NumericUpDown _maxSpeed;
         private readonly NumericUpDown _deadZone;
         private readonly NumericUpDown _swipeDistance;
         private readonly CheckBox _invertScroll;
@@ -53,8 +52,6 @@ namespace WinGestures.App
             AddHeader(table, "Drag scrolling (hold Forward and move)");
             _scrollSpeed = AddNumber(table, "Scroll speed (%)", GestureSettings.MinScrollSpeedPercent, GestureSettings.MaxScrollSpeedPercent, 10, 0,
                 "How far the page scrolls for each bit of mouse movement.");
-            _maxSpeed = AddNumber(table, "Maximum scroll speed (notches/s)", (decimal)GestureSettings.MinMaxScrollSpeed, (decimal)GestureSettings.MaxMaxScrollSpeed, 0.5m, 1,
-                "Caps a fast flick. One notch is one click of a normal scroll wheel.");
             _deadZone = AddNumber(table, "Dead zone (px)", GestureSettings.MinDeadZone, GestureSettings.MaxDeadZone, 1, 0,
                 "Moving less than this from where you pressed still counts as a normal Forward click.");
             _invertScroll = AddCheck(table, "Invert scroll direction (mouse down scrolls up)");
@@ -102,7 +99,7 @@ namespace WinGestures.App
             Fill(settings);
             _applied = settings.Clone().Normalize();
 
-            foreach (var n in new[] { _scrollSpeed, _maxSpeed, _deadZone, _swipeDistance })
+            foreach (var n in new[] { _scrollSpeed, _deadZone, _swipeDistance })
             {
                 var number = n;
                 number.ValueChanged += (s, e) => { number.Tag = number.Value; UpdateApplyButton(); };
@@ -150,7 +147,6 @@ namespace WinGestures.App
         {
             var s = _applied.Clone();
             s.ScrollSpeedPercent = (int)PeekNumber(_scrollSpeed);
-            s.MaxScrollSpeed = (double)PeekNumber(_maxSpeed);
             s.DeadZone = (int)PeekNumber(_deadZone);
             s.SwipeDistance = (int)PeekNumber(_swipeDistance);
             s.InvertScroll = _invertScroll.Checked;
@@ -176,7 +172,6 @@ namespace WinGestures.App
         {
             s = s.Clone().Normalize();
             _scrollSpeed.Value = s.ScrollSpeedPercent;
-            _maxSpeed.Value = (decimal)s.MaxScrollSpeed;
             _deadZone.Value = s.DeadZone;
             _swipeDistance.Value = s.SwipeDistance;
             _invertScroll.Checked = s.InvertScroll;
@@ -185,7 +180,7 @@ namespace WinGestures.App
             _checkUpdates.Checked = s.CheckForUpdates;
             _autoInstall.Checked = s.InstallUpdatesAutomatically;
             _autoInstall.Enabled = s.CheckForUpdates;
-            foreach (var n in new[] { _scrollSpeed, _maxSpeed, _deadZone, _swipeDistance }) n.Tag = n.Value;
+            foreach (var n in new[] { _scrollSpeed, _deadZone, _swipeDistance }) n.Tag = n.Value;
             UpdateApplyButton();
         }
 
@@ -193,7 +188,6 @@ namespace WinGestures.App
         {
             var s = _original.Clone();
             s.ScrollSpeedPercent = (int)_scrollSpeed.Value;
-            s.MaxScrollSpeed = (double)_maxSpeed.Value;
             s.DeadZone = (int)_deadZone.Value;
             s.SwipeDistance = (int)_swipeDistance.Value;
             s.InvertScroll = _invertScroll.Checked;

@@ -147,10 +147,10 @@ namespace WinGestures.Core
             Reset();
         }
 
-        /// <summary>Advances the scroll timer; returns the wheel delta to send now (0 if none).</summary>
-        public int Tick(double seconds)
+        /// <summary>Called by the scroll timer; returns the wheel delta to send now (0 if none).</summary>
+        public int Tick()
         {
-            return State == GestureState.Scrolling ? _scroll.Tick(seconds) : 0;
+            return State == GestureState.Scrolling ? _scroll.Tick() : 0;
         }
 
         private void Reset()

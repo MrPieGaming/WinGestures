@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Threading;
 using WinGestures.Core;
 using Xunit;
 
@@ -14,7 +12,6 @@ namespace WinGestures.Tests
             {
                 Enabled = false,
                 ScrollSpeedPercent = 150,
-                MaxScrollSpeed = 7.5,
                 DeadZone = 15,
                 InvertScroll = true,
                 InvertDesktopDirection = true,
@@ -26,57 +23,22 @@ namespace WinGestures.Tests
         }
 
         [Fact]
-        public void RoundTripsUnderCommaDecimalCulture()
-        {
-            var old = Thread.CurrentThread.CurrentCulture;
-            try
-            {
-                Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE");
-                var s = new GestureSettings { MaxScrollSpeed = 2.5 };
-                Assert.Equal(2.5, GestureSettings.FromText(s.ToText()).MaxScrollSpeed);
-            }
-            finally
-            {
-                Thread.CurrentThread.CurrentCulture = old;
-            }
-        }
-
-        [Fact]
         public void BadInputFallsBackToDefaultsAndClamps()
         {
-            var r = GestureSettings.FromText("ScrollSpeedPercent=abc\nDeadZone=-5\nSwipeDistance=99999\nMaxScrollSpeed=NaN\nUnknown=1\ngarbage");
+            var r = GestureSettings.FromText("ScrollSpeedPercent=abc\nDeadZone=-5\nSwipeDistance=99999\nUnknown=1\ngarbage");
             var d = new GestureSettings();
             Assert.Equal(d.ScrollSpeedPercent, r.ScrollSpeedPercent);
             Assert.Equal(GestureSettings.MinDeadZone, r.DeadZone);
             Assert.Equal(GestureSettings.MaxSwipeDistance, r.SwipeDistance);
-            Assert.Equal(d.MaxScrollSpeed, r.MaxScrollSpeed);
         }
 
         [Fact]
-        public void Version1FileWithOldDefaultCapGetsNewDefault()
+        public void OldFileWithMaxScrollSpeedStillLoads()
         {
-            var r = GestureSettings.FromText("Enabled=true\nScrollSpeedPercent=100\nMaxScrollSpeed=5\nDeadZone=10");
-            Assert.Equal(GestureSettings.DefaultMaxScrollSpeed, r.MaxScrollSpeed);
-        }
-
-        [Fact]
-        public void Version1FileWithCustomCapIsKept()
-        {
-            Assert.Equal(8, GestureSettings.FromText("MaxScrollSpeed=8").MaxScrollSpeed);
-        }
-
-        [Fact]
-        public void Version2FileWithItsDefaultCapGetsNewDefault()
-        {
-            Assert.Equal(GestureSettings.DefaultMaxScrollSpeed, GestureSettings.FromText("SettingsVersion=2\nMaxScrollSpeed=15").MaxScrollSpeed);
-            Assert.Equal(12, GestureSettings.FromText("SettingsVersion=2\nMaxScrollSpeed=12").MaxScrollSpeed);
-        }
-
-        [Fact]
-        public void Version2FileKeepsAChosenCapOfFive()
-        {
-            var s = new GestureSettings { MaxScrollSpeed = 5 };
-            Assert.Equal(5, GestureSettings.FromText(s.ToText()).MaxScrollSpeed);
+            var r = GestureSettings.FromText("SettingsVersion=3\nScrollSpeedPercent=150\nMaxScrollSpeed=12\nDeadZone=20");
+            Assert.Equal(150, r.ScrollSpeedPercent);
+            Assert.Equal(20, r.DeadZone);
+            Assert.DoesNotContain("MaxScrollSpeed", r.ToText());
         }
 
         [Fact]

@@ -75,11 +75,11 @@ namespace WinGestures.Tests
             _engine.ButtonDown(GestureButton.Forward, _settings, 1.0, _out);
             _engine.Move(0, 80, _out);
             int total = 0;
-            for (int i = 0; i < 125; i++) total += _engine.Tick(0.008);
+            for (int i = 0; i < 125; i++) total += _engine.Tick();
             Assert.True(total < 0);
             _engine.ButtonUp(GestureButton.Forward, _out);
             Assert.Empty(_out);
-            Assert.Equal(0, _engine.Tick(0.008)); // release stops scrolling immediately
+            Assert.Equal(0, _engine.Tick()); // release stops scrolling immediately
         }
 
         [Fact]
@@ -99,7 +99,7 @@ namespace WinGestures.Tests
             _engine.Move(0, 200, _out);
             _engine.Cancel("test");
             Assert.False(_engine.IsActive);
-            Assert.Equal(0, _engine.Tick(0.008));
+            Assert.Equal(0, _engine.Tick());
             _engine.ButtonUp(GestureButton.Forward, _out);
             Assert.Empty(_out);
         }
@@ -111,7 +111,7 @@ namespace WinGestures.Tests
             _engine.Move(0, 200, _out);
             // Release never arrives; the next press starts fresh.
             _engine.ButtonDown(GestureButton.Forward, _settings, 1.0, _out);
-            Assert.Equal(0, _engine.Tick(0.008));
+            Assert.Equal(0, _engine.Tick());
             _engine.ButtonUp(GestureButton.Forward, _out);
             Assert.Single(_out); // the new press was a plain click
         }

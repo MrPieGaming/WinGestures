@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using WinGestures.Core;
 using Xunit;
 
@@ -6,21 +7,6 @@ namespace WinGestures.Tests
 {
     public class ScrollModelTests
     {
-        private const double Tick = 0.008;
-
-        /// <summary>Ticks for the given time and returns the total wheel delta sent.</summary>
-        private static int Run(ScrollModel m, double seconds)
-        {
-            int total = 0;
-            for (double t = 0; t < seconds - 1e-9; t += Tick)
-            {
-                int d = m.Tick(Tick);
-                Assert.InRange(Math.Abs(d), 0, ScrollModel.MaxDeltaPerEvent);
-                total += d;
-            }
-            return total;
-        }
-
         /// <summary>Moves in small steps with a tick after each, like real mouse input.</summary>
         private static int Drag(ScrollModel m, double pixels, int steps = 20)
         {
@@ -28,11 +14,16 @@ namespace WinGestures.Tests
             for (int i = 0; i < steps; i++)
             {
                 m.AddMovement(pixels / steps);
-                int d = m.Tick(Tick);
-                Assert.InRange(Math.Abs(d), 0, ScrollModel.MaxDeltaPerEvent);
-                total += d;
+                total += m.Tick();
             }
-            return total + Run(m, 0.1);
+            return total + Idle(m, 10);
+        }
+
+        private static int Idle(ScrollModel m, int ticks)
+        {
+            int total = 0;
+            for (int i = 0; i < ticks; i++) total += m.Tick();
+            return total;
         }
 
         [Fact]
@@ -66,11 +57,21 @@ namespace WinGestures.Tests
         }
 
         [Fact]
+        public void FastFlickScrollsInFull()
+        {
+            var m = new ScrollModel(new GestureSettings { DeadZone = 2 }, 1.0);
+            m.AddMovement(2);
+            m.AddMovement(500); // one huge movement in a single tick
+            Assert.Equal(-1000, m.Tick());
+            Assert.Equal(0, Idle(m, 100)); // nothing queued afterwards
+        }
+
+        [Fact]
         public void StopsWhenTheMouseStops_NoMomentum()
         {
             var m = new ScrollModel(new GestureSettings(), 1.0);
             Assert.NotEqual(0, Drag(m, 100));
-            Assert.Equal(0, Run(m, 2.0));
+            Assert.Equal(0, Idle(m, 250));
         }
 
         [Fact]
@@ -95,7 +96,7 @@ namespace WinGestures.Tests
             var m = new ScrollModel(new GestureSettings(), 1.0);
             Drag(m, 100);
             m.AddMovement(-3);
-            Assert.True(m.Tick(Tick) > 0);
+            Assert.True(m.Tick() > 0);
         }
 
         [Fact]
@@ -107,16 +108,6 @@ namespace WinGestures.Tests
         }
 
         [Fact]
-        public void FastFlickIsCappedWithoutBacklog()
-        {
-            var m = new ScrollModel(new GestureSettings { MaxScrollSpeed = 10 }, 1.0);
-            m.AddMovement(5000); // one huge movement
-            int first = m.Tick(Tick);
-            Assert.Equal(-(int)(10 * 120 * Tick), first); // 9 units: the per-tick cap
-            Assert.Equal(0, Run(m, 1.0));                 // the rest is dropped, not queued
-        }
-
-        [Fact]
         public void SmallMovementsAccumulateFractions()
         {
             var m = new ScrollModel(new GestureSettings { DeadZone = 2 }, 1.0);
@@ -125,7 +116,7 @@ namespace WinGestures.Tests
             for (int i = 0; i < 200; i++)
             {
                 m.AddMovement(0.2); // 0.4 units each: less than one unit per tick
-                total += m.Tick(Tick);
+                total += m.Tick();
             }
             Assert.InRange(total, -81, -78); // 200 * 0.4 = 80 units in all
         }
@@ -140,12 +131,21 @@ namespace WinGestures.Tests
             Assert.Equal(Drag(m1, 60), Drag(m2, 120));
         }
 
-        [Fact]
-        public void LongTickIsCapped()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(119)]
+        [InlineData(120)]
+        [InlineData(200)]
+        [InlineData(-1000)]
+        [InlineData(12345)]
+        public void SplitKeepsTotalAndStaysBelowOneNotch(int delta)
         {
-            var m = new ScrollModel(new GestureSettings { MaxScrollSpeed = 40 }, 1.0);
-            m.AddMovement(100000);
-            Assert.InRange(Math.Abs(m.Tick(5.0)), 1, ScrollModel.MaxDeltaPerEvent);
+            var parts = ScrollModel.SplitIntoEvents(delta);
+            Assert.Equal(delta, parts.Sum());
+            Assert.All(parts, p => Assert.InRange(Math.Abs(p), 1, ScrollModel.MaxDeltaPerEvent));
+            Assert.All(parts, p => Assert.Equal(Math.Sign(delta), Math.Sign(p)));
+            if (parts.Count > 1) Assert.True(parts.Max() - parts.Min() <= 1, "parts are spread evenly");
         }
     }
 }

@@ -14,7 +14,7 @@
     <DebugType>embedded</DebugType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <!-- Release builds take the version from the git tag (see .github/workflows/build.yml). -->
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <Product>WinGestures</Product>
     <Description>Thumb-button gestures for Windows: swipe between virtual desktops and drag to scroll.</Description>
     <Copyright>Copyright © 2026</Copyright>

@@ -60,7 +60,6 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | Setting | Default | Range | Meaning |
 | --- | --- | --- | --- |
 | Scroll speed | 100 % | 10–400 % | How far the page scrolls per bit of mouse movement. At 100 %, each pixel of mouse movement scrolls about 1.7 px of a typical web page. |
-| Maximum scroll speed | 30 notches/s | 0.5–40 | Caps a very fast flick; movement beyond it is dropped, never queued. One notch = one click of a normal scroll wheel (usually 3 lines). |
 | Dead zone | 10 px | 2–100 | Moving less than this (up or down) from where you pressed Forward still counts as a normal Forward click. |
 | Invert scroll direction | off | | On: moving the mouse down scrolls up. |
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
@@ -130,7 +129,7 @@ Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%
 - A low-level mouse hook (`WH_MOUSE_LL`) runs on its own high-priority thread. The callback only decides whether to block the event and queues a small record; all real work happens on a separate worker thread, so Windows never times out (and silently drops) the hook.
 - Thumb-button presses are held back. When you release without a gesture, WinGestures sends the normal click itself with `SendInput`.
 - While Back is held, pointer movement is blocked (so the pointer stays put) and measured instead. While Forward is held, the pointer moves normally and its vertical movement is measured.
-- Drag scrolling is sent on a timer (about 125 Hz while Forward is held): the movement since the last step becomes a wheel delta smaller than 120, with fractions carried between steps.
+- Drag scrolling is sent on a timer (about 125 Hz while Forward is held): the movement since the last step is sent in full as wheel events that are each smaller than 120 (a fast drag becomes several in one batch), with fractions carried between steps. Nothing is capped or queued, so the page moves exactly as far as your hand does.
 - Everything WinGestures injects is tagged, and the hook ignores its own input.
 - While a gesture is held, WinGestures sends itself a tagged 1-pixel "heartbeat" move twice a second, which its hook swallows. If the hook stops seeing heartbeats (lock screen, hook removed by Windows), the gesture is cancelled and the hook is reinstalled, so scrolling can never run away.
 - The hook is reinstalled after resume from sleep and after unlocking. Key combinations are sent as one atomic press-and-release batch, so no modifier key can stay down.

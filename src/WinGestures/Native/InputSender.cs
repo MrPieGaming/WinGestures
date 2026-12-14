@@ -40,10 +40,14 @@ namespace WinGestures.Native
             return Send(inputs);
         }
 
-        public static bool Wheel(int delta)
+        /// <summary>Sends wheel events (each below one notch) in one atomic batch.</summary>
+        public static bool Wheel(System.Collections.Generic.IList<int> deltas)
         {
-            if (delta == 0) return true;
-            return Send(new[] { Mouse(NativeMethods.MOUSEEVENTF_WHEEL, unchecked((uint)delta), 0, Tag) });
+            if (deltas.Count == 0) return true;
+            var inputs = new NativeMethods.INPUT[deltas.Count];
+            for (int i = 0; i < deltas.Count; i++)
+                inputs[i] = Mouse(NativeMethods.MOUSEEVENTF_WHEEL, unchecked((uint)deltas[i]), 0, Tag);
+            return Send(inputs);
         }
 
         /// <summary>A 1 px move that our hook swallows; proves the hook still sees input.</summary>

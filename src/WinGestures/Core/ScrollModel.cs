@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace WinGestures.Core
 {
@@ -15,9 +16,6 @@ namespace WinGestures.Core
         /// <summary>Largest delta sent in a single wheel event; always below one notch.</summary>
         public const int MaxDeltaPerEvent = WheelDelta - 1;
 
-        /// <summary>Longest time step a single tick may account for (limits the per-tick cap after a stall).</summary>
-        public const double MaxTickSeconds = 0.05;
-
         /// <summary>
         /// Wheel units per logical pixel of mouse movement at 100 % speed. 2 units per pixel moves
         /// a typical web page about 1.7 px per pixel of mouse travel.
@@ -26,12 +24,10 @@ namespace WinGestures.Core
 
         private readonly double _deadZone;        // physical pixels
         private readonly double _unitsPerPixel;   // wheel units per physical pixel
-        private readonly double _maxUnitsPerSecond;
         private readonly bool _invert;
 
         private double _travel;     // vertical distance from the press point, until the dead zone is left
-        private double _pending;    // wheel units from movement not yet sent
-        private double _remainder;  // fraction carried between wheel events
+        private double _pending;    // wheel units from movement not yet sent, including the carried fraction
 
         public ScrollModel(GestureSettings settings, double dpiScale)
         {
@@ -40,7 +36,6 @@ namespace WinGestures.Core
             double scale = dpiScale > 0 && !double.IsNaN(dpiScale) ? dpiScale : 1.0;
             _deadZone = s.DeadZone * scale;
             _unitsPerPixel = BaseUnitsPerPixel * s.ScrollSpeedPercent / 100.0 / scale;
-            _maxUnitsPerSecond = s.MaxScrollSpeed * WheelDelta;
             _invert = s.InvertScroll;
         }
 
@@ -69,35 +64,44 @@ namespace WinGestures.Core
             }
             // Mouse down scrolls down, which is a negative wheel delta.
             double units = dy * _unitsPerPixel;
-            _pending += _invert ? units : -units;
+            units = _invert ? units : -units;
+
+            // Direction reversed: drop the fraction carried for the old direction.
+            if (_pending != 0 && Math.Sign(_pending) != Math.Sign(units) && Math.Abs(_pending) < 1) _pending = 0;
+            _pending += units;
         }
 
         /// <summary>
-        /// Returns the whole wheel units to send now (|result| &lt; 120) for the movement since
-        /// the last tick, carrying fractions. Movement beyond the speed cap is dropped rather than
-        /// queued, so the page never keeps moving after the mouse stops.
+        /// Returns the whole wheel units to send now for the movement since the last tick and
+        /// carries the fraction. Nothing is capped or queued beyond this, so the page moves exactly
+        /// as far as the mouse did and never keeps going after it stops.
         /// </summary>
-        public int Tick(double seconds)
+        public int Tick()
         {
-            if (double.IsNaN(seconds) || seconds <= 0) return 0;
-            if (seconds > MaxTickSeconds) seconds = MaxTickSeconds;
-
-            double budget = _maxUnitsPerSecond * seconds;
-            double take = Math.Max(-budget, Math.Min(budget, _pending));
-            _pending = 0;
-            if (take == 0) return 0;
-
-            // Direction reversed: discard the fraction carried for the old direction.
-            if (_remainder != 0 && Math.Sign(_remainder) != Math.Sign(take)) _remainder = 0;
-
-            _remainder += take;
-            int delta = (int)Math.Truncate(_remainder);
-            if (delta > MaxDeltaPerEvent) delta = MaxDeltaPerEvent;
-            else if (delta < -MaxDeltaPerEvent) delta = -MaxDeltaPerEvent;
-            _remainder -= delta;
-            if (_remainder >= 1) _remainder = 0.999;
-            else if (_remainder <= -1) _remainder = -0.999;
+            int delta = (int)Math.Truncate(_pending);
+            _pending -= delta;
             return delta;
+        }
+
+        /// <summary>
+        /// Splits a delta into wheel events that are each smaller than one notch, so even a very
+        /// fast drag arrives as smooth, high-resolution scrolling.
+        /// </summary>
+        public static IList<int> SplitIntoEvents(int delta)
+        {
+            var events = new List<int>();
+            if (delta == 0) return events;
+            int sign = Math.Sign(delta);
+            int remaining = Math.Abs(delta);
+            int count = (remaining + MaxDeltaPerEvent - 1) / MaxDeltaPerEvent;
+            for (int i = 0; i < count; i++)
+            {
+                // Spread evenly: e.g. 200 becomes 100 + 100, not 119 + 81.
+                int part = remaining / (count - i);
+                events.Add(sign * part);
+                remaining -= part;
+            }
+            return events;
         }
     }
 }

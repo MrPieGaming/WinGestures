@@ -12,7 +12,6 @@ namespace WinGestures.Core
     public sealed class GestureSettings
     {
         public const int MinScrollSpeedPercent = 10, MaxScrollSpeedPercent = 400;
-        public const double MinMaxScrollSpeed = 0.5, MaxMaxScrollSpeed = 40;
         public const int MinDeadZone = 2, MaxDeadZone = 100;
         public const int MinSwipeDistance = 20, MaxSwipeDistance = 400;
 
@@ -22,21 +21,13 @@ namespace WinGestures.Core
         /// <summary>How far the page scrolls per pixel of mouse movement, in percent of the default.</summary>
         public int ScrollSpeedPercent { get; set; } = 100;
 
-        /// <summary>Speed cap, in wheel notches (120 units) per second; faster movement is not passed on.</summary>
-        public double MaxScrollSpeed { get; set; } = DefaultMaxScrollSpeed;
+        /// <summary>Format version written to the settings file. Version 4 dropped MaxScrollSpeed.</summary>
+        public const int CurrentSettingsVersion = 4;
 
-        public const double DefaultMaxScrollSpeed = 30;
-
-        /// <summary>Default speed caps of earlier versions (1.0.0: 5, 1.0.1 to 1.0.3: 15).</summary>
-        public const double Version1DefaultMaxScrollSpeed = 5, Version2DefaultMaxScrollSpeed = 15;
-
-        /// <summary>Format version written to the settings file.</summary>
-        public const int CurrentSettingsVersion = 3;
-
-        /// <summary>Radius around the anchor, in logical pixels, where no scrolling happens.</summary>
+        /// <summary>Vertical distance, in logical pixels, from where Forward was pressed that still counts as a click.</summary>
         public int DeadZone { get; set; } = 10;
 
-        /// <summary>Scroll up when the mouse is below the anchor instead of down.</summary>
+        /// <summary>Scroll up when the mouse moves down instead of down.</summary>
         public bool InvertScroll { get; set; }
 
         /// <summary>
@@ -66,8 +57,6 @@ namespace WinGestures.Core
         public GestureSettings Normalize()
         {
             ScrollSpeedPercent = Clamp(ScrollSpeedPercent, MinScrollSpeedPercent, MaxScrollSpeedPercent);
-            if (double.IsNaN(MaxScrollSpeed) || double.IsInfinity(MaxScrollSpeed)) MaxScrollSpeed = DefaultMaxScrollSpeed;
-            MaxScrollSpeed = Math.Max(MinMaxScrollSpeed, Math.Min(MaxMaxScrollSpeed, MaxScrollSpeed));
             DeadZone = Clamp(DeadZone, MinDeadZone, MaxDeadZone);
             SwipeDistance = Clamp(SwipeDistance, MinSwipeDistance, MaxSwipeDistance);
             return this;
@@ -87,7 +76,6 @@ namespace WinGestures.Core
             sb.AppendLine("SettingsVersion=" + CurrentSettingsVersion.ToString(c));
             sb.AppendLine("Enabled=" + Enabled.ToString(c).ToLowerInvariant());
             sb.AppendLine("ScrollSpeedPercent=" + ScrollSpeedPercent.ToString(c));
-            sb.AppendLine("MaxScrollSpeed=" + MaxScrollSpeed.ToString("0.###", c));
             sb.AppendLine("DeadZone=" + DeadZone.ToString(c));
             sb.AppendLine("InvertScroll=" + InvertScroll.ToString(c).ToLowerInvariant());
             sb.AppendLine("InvertDesktopDirection=" + InvertDesktopDirection.ToString(c).ToLowerInvariant());
@@ -118,7 +106,6 @@ namespace WinGestures.Core
 
             s.Enabled = GetBool(values, "Enabled", s.Enabled);
             s.ScrollSpeedPercent = GetInt(values, "ScrollSpeedPercent", s.ScrollSpeedPercent);
-            s.MaxScrollSpeed = GetDouble(values, "MaxScrollSpeed", s.MaxScrollSpeed);
             s.DeadZone = GetInt(values, "DeadZone", s.DeadZone);
             s.InvertScroll = GetBool(values, "InvertScroll", s.InvertScroll);
             s.InvertDesktopDirection = GetBool(values, "InvertDesktopDirection", s.InvertDesktopDirection);
@@ -126,13 +113,7 @@ namespace WinGestures.Core
             s.DebugLogging = GetBool(values, "DebugLogging", s.DebugLogging);
             s.CheckForUpdates = GetBool(values, "CheckForUpdates", s.CheckForUpdates);
             s.InstallUpdatesAutomatically = GetBool(values, "InstallUpdatesAutomatically", s.InstallUpdatesAutomatically);
-
-            // Every value is saved on first run, so an old default speed cap would stick forever.
-            // A file still holding exactly its version's old default gets the new default instead.
-            int version = GetInt(values, "SettingsVersion", 1);
-            if ((version < 2 && s.MaxScrollSpeed == Version1DefaultMaxScrollSpeed) ||
-                (version == 2 && s.MaxScrollSpeed == Version2DefaultMaxScrollSpeed))
-                s.MaxScrollSpeed = DefaultMaxScrollSpeed;
+            // Older files may still contain MaxScrollSpeed (removed in version 4); it is ignored.
             return s.Normalize();
         }
 
@@ -148,13 +129,6 @@ namespace WinGestures.Core
             string s;
             int i;
             return v.TryGetValue(key, out s) && int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out i) ? i : def;
-        }
-
-        private static double GetDouble(Dictionary<string, string> v, string key, double def)
-        {
-            string s;
-            double d;
-            return v.TryGetValue(key, out s) && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d : def;
         }
     }
 }

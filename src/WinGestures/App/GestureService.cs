@@ -227,8 +227,8 @@ namespace WinGestures.App
                     else if (now - lastTick >= (ScrollTickMs - 1) / 1000.0)
                     {
                         // Wheel output at a steady ~125 Hz, however fast mouse events arrive.
-                        int delta = _engine.Tick(now - lastTick);
-                        if (delta != 0 && !InputSender.Wheel(delta)) Logger.Debug("wheel input was blocked");
+                        int delta = _engine.Tick();
+                        if (delta != 0 && !InputSender.Wheel(ScrollModel.SplitIntoEvents(delta))) Logger.Debug("wheel input was blocked");
                         lastTick = now;
                     }
                     SetHighResTimer(_engine.State == GestureState.Scrolling);
