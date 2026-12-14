@@ -35,6 +35,12 @@ How each claim is marked:
   minimal version. Runtime cost is small: a few milliseconds of CPU to set up, under 0.1 ms of CPU per frame on the
   DirectComposition path, and about 0.1–0.3 ms per window per frame on the public-API path. GPU cost is drawing
   about two extra screens per frame, only during the gesture.
+- **After the user's answers (section 8):**
+  - Wallpaper Engine's wallpaper is live in a thumbnail of `Progman` on the user's PC, so nothing needs caching.
+  - Chromium apps are the only content that cannot be live on both desktops at once by default. An opt-in setting that
+    turns off Chromium's occlusion detection makes everything live for the whole slide.
+  - The first version should use the public thumbnail API. The undocumented route is a spike for later, only if the
+    public route stutters.
 
 ---
 
@@ -345,6 +351,8 @@ What will look different from macOS:
 
 ## 7. Questions only the user can answer
 
+(Answered on 14 December 2026: see section 8.)
+
 1. Do all your desktops use the same wallpaper? If so, the incoming desktop can be fully live with nothing cached.
 2. Early or late commit? Early makes the incoming Chromium apps (browsers, Discord) play live but moves focus at the
    start of the gesture. Late keeps focus until release but shows those apps frozen until the end.
@@ -356,6 +364,129 @@ What will look different from macOS:
 6. Mouse travel for one full desktop: closer to a short flick (~5 cm) or a full sweep (~10 cm)?
 7. Is it worth a separate spike (reverse-engineering the DComp shared-thumbnail signature) to get the cheaper
    path A, or should the first version use path B only?
+
+## 8. Follow-up: the user's answers and what they change
+
+The user answered the questions in section 7 on 14 December 2026. Their answers, and research done because of them:
+
+| # | Answer | Effect on the design |
+|---|---|---|
+| 1 | Uses Wallpaper Engine. | See 8.1: its wallpaper is live in a thumbnail on this PC, and no wallpaper cache is needed. |
+| 2 | Wants everything playing until it is fully off screen. | See 8.2: true for everything except Chromium apps, which need one opt-in setting. |
+| 3 | On the Mac, a Chrome video on the incoming Space plays from the very first moment of a slow swipe. | macOS shows the incoming Space live from the start [user-observed]. This is the bar to meet. |
+| 4 | The taskbar does not need to slide. | Keep it fixed, as in 3.2. |
+| 5 | Any monitor setup, refresh rate or HDR should work. | Per-monitor overlays as in 3.5. Drive the animation from time, not frame count, so 60, 144 and mixed refresh rates all work. With mixed rates, pace with `DCompositionWaitForCompositorClock` (Windows 11) rather than `DwmFlush` [inferred]. |
+| 6 | Mouse travel similar to today's. | Reuse the existing **Swipe distance** setting (default 60 logical px) as the commit point. Make one full desktop of travel about 3× that (≈180 px), so that releasing past the current trigger distance commits. |
+| 7 | Asked what the spike means. | See 8.3. |
+
+### 8.1 Wallpaper Engine (measured on the user's PC, read-only)
+
+What was checked: running processes, Wallpaper Engine's `config.json` (read, not changed), and the desktop window tree. Then a
+probe window about 640×180 px was shown for about 3 s in the corner of the screen. It was topmost, click-through and never
+focused, and it showed DWM thumbnails of `Progman`. No desktop was switched, and no window was moved or closed. The probe
+is [`macos-space-swipe/probe-wallpaper-thumbnail.ps1`](macos-space-swipe/probe-wallpaper-thumbnail.ps1).
+
+- **Where it draws [verified].** Wallpaper Engine (`wallpaper32.exe`) draws into child windows of a `WorkerW`, which is
+  itself a **child of `Progman`** (the Windows 11 24H2+ desktop layout). On this PC there are two such windows:
+  - `WPEVideoWallpaper`, a video, on the left monitor;
+  - `WPEDesktopDX11Window`, a scene, on the right monitor.
+  
+  `Progman` is a top-level window covering the whole desktop, 5120×1440 here. Its style includes
+  `WS_EX_NOREDIRECTIONBITMAP`.
+- **Its frames show up in a thumbnail [verified].** A DWM thumbnail of `Progman` shows Wallpaper Engine's frames live.
+  - At 1:1 scale, 93% of the video's pixels and 25% of the scene's pixels changed within 0.7 s. The scene is slow city
+    lights.
+  - Scaled down 8×, the figures were 30% and 11%.
+  - Wallpaper Engine was using about 18% of the GPU's 3D engine and 13% of its video decoder at the time.
+  - A first run with a coarse threshold reported 0% change. That was the measure, not the thumbnail: the rerun showed
+    the scaled thumbnail is live too.
+- **Same wallpaper on every desktop [verified].** Wallpaper Engine's experimental per-virtual-desktop wallpapers are off
+  (`vdesktopenabled = false`), so every desktop shows the same live wallpaper. The thumbnail also includes the desktop
+  icons (`SHELLDLL_DefView` is a child of `Progman`). That is correct, because Windows shows the same icons on every
+  desktop.
+- **The overlay does not trip its fullscreen pause [verified with a near-invisible overlay].** Wallpaper Engine is set to
+  pause when another application is fullscreen (`playbackfullscreen = pause`). A full-screen, topmost, click-through,
+  never-activated tool window did not pause it: the thumbnail stayed live (99% and 26% changed). That overlay had alpha
+  1/255. The real overlay will be opaque. A forum reply attributed to the developer says the fullscreen check needs the
+  fullscreen window to have focus, which the overlay never takes. So the real overlay should not pause it either
+  [source + inferred; recheck with the preview build].
+- **Design consequence.** Use one live `Progman` thumbnail per monitor as the wallpaper layer, cropped with `rcSource`.
+  Nothing is cached, and Wallpaper Engine keeps animating through the whole slide.
+  - For the macOS look, slide two copies of it with the gap between them. It is the same picture, so the incoming copy
+    is correct. The cost is one extra thumbnail per monitor.
+  - Keeping the wallpaper still and sliding only the windows is a cheaper option.
+  - The wallpaper cache in section 4 (about 200 lines) is still needed for people whose desktops have different static
+    wallpapers. If Wallpaper Engine's per-desktop mode is ever turned on, the incoming wallpaper only exists after the
+    switch. In that case show the current wallpaper on both sides and accept a change at the hand-off [inferred].
+
+### 8.2 Keeping everything playing on both desktops
+
+Most content is already live on both sides for the whole slide, whenever the real switch happens:
+
+- classic Win32 and Direct3D apps, games, video players, Parsec and Wallpaper Engine (W2, 8.1) [verified].
+
+The exception is Chromium-based apps. The rules below are [verified] by reading the Chromium source
+(`ui/aura/native_window_occlusion_tracker_win.cc` and `ui/gfx/win/hwnd_util.cc`). Running behaviour is W3 and W4.
+
+- Chromium marks its window hidden, and stops drawing, when the window is **cloaked** and `IVirtualDesktopManager` says
+  it is not on the current desktop. It hooks the cloak/uncloak events and recomputes 16 ms after them.
+- Another window only counts as covering a Chromium window if it is visible, opaque, **not `WS_EX_TOOLWINDOW`**
+  (the taskbar excepted) and **not `WS_EX_TRANSPARENT`**. The overlay is both a tool window and click-through, so it
+  never makes Chromium think it is covered. The current desktop's Chromium apps therefore stay live under the overlay
+  until the real switch [verified from source; not run].
+- So at any moment, exactly one desktop's Chromium apps are frozen: the one that is not current. **No choice of switch
+  time makes both sides live.**
+
+Options to get "everything playing":
+
+1. **Turn off Chromium's occlusion detection (recommended as an opt-in setting).**
+   - **Edge:** the `WindowOcclusionEnabled` policy, set to 0, makes it keep drawing when covered or on another desktop.
+     The policy is documented for Edge 89 and later on Windows, and refreshes without a restart [source: Microsoft
+     Learn].
+   - **Chrome:** the same Chromium policy. Chrome's own policy page could not be read here; Samsung's Chromium-based
+     documentation lists it for Chrome on Windows since version 90 [source, not checked against Google's page].
+   - **Electron apps** (Discord, VS Code, Spotify) do not read browser policies. They need the command-line switch
+     `--disable-features=CalculateNativeWinOcclusion` in their shortcut. In CI that switch kept Edge live on another
+     desktop (W3, 0.585 changed) [verified for Edge; inferred for Electron].
+   - **Costs:**
+     - Those apps keep painting while hidden all the time, not only during a gesture, which costs some background GPU,
+       CPU and battery.
+     - Browsers show "managed by your organization" while any policy is set.
+     - Writing under `Software\Policies` probably needs administrator rights [inferred].
+   - With this on, both desktops are fully live for the whole slide, like macOS. The switch can then happen at
+     **release**, so focus stays put until the user lets go.
+2. **Without it, switch at the start (default).** The incoming desktop's Chromium apps resume within about 65–80 ms
+   (W4). The outgoing desktop's Chromium apps freeze on a frame that is only milliseconds old while sliding away.
+   - Switching at the end would instead show the incoming apps' frame from when the user last left that desktop, which
+     could be minutes old, and then jump.
+   - The start is the less visible of the two [inferred].
+3. **Temporarily pin the incoming desktop's windows (not recommended).** Pinning a window to all desktops through the
+   undocumented `IVirtualDesktopPinnedApps` would uncloak it so it keeps drawing, and it would be unpinned at release.
+   This changes real windows: z-order, taskbar buttons, and possibly covering the outgoing Chromium windows so that they
+   freeze. If WinGestures crashed mid-gesture, the windows would stay pinned. Not worth it.
+
+### 8.3 The two drawing routes, explained
+
+The overlay shows other windows' live content through DWM thumbnails. There are two ways to get them and move them
+every frame.
+
+- **Route B, the public API (`DwmRegisterThumbnail`):**
+  - Documented and supported since Windows Vista; it worked in every CI run.
+  - Each window's thumbnail is moved with its own call every frame, at about 0.1–0.3 ms each on the CI VM.
+  - With 15 windows that is roughly 1.5–4.5 ms per frame. A 144 Hz frame lasts 6.9 ms, so many windows at high refresh
+    rates could make it stutter [inferred].
+  - A cheaper public variant to measure: put each desktop's thumbnails in their own host window and move the two host
+    windows instead. That is one `DeferWindowPos` per frame, however many windows there are [inferred, not measured].
+- **Route A, undocumented (`DwmpCreateSharedThumbnailVisual`):**
+  - It gives each window's thumbnail as a DirectComposition visual. All of them go into one tree, and the whole tree
+    moves with one offset change and one commit, about 0.03–0.05 ms per frame, which is about 100× cheaper.
+  - Updates are also atomic: every window moves on the same frame.
+  - It is not documented and could change with a Windows update.
+  - In CI only the first thumbnail per destination worked; further calls failed with `E_INVALIDARG`.
+- **The spike:** a time-boxed experiment, about half a day, to find out why the later calls fail, probably an
+  argument or flag the call expects. It decides whether route A is usable.
+- **Recommendation:** build the first version on route B, measure it on the user's PC with their real window count,
+  and do the spike only if route B stutters. Route B stays the fallback either way.
 
 ## Sources
 
@@ -372,4 +503,7 @@ What will look different from macOS:
 - [ADeltaX: DWM Thumbnails, but with IDCompositionVisual](https://blog.adeltax.com/dwm-thumbnails-but-with-idcompositionvisual/)
 - [wyndow: animation spike issue #2](https://github.com/fmgoliveira/wyndow/issues/2) and [PR #37](https://github.com/fmgoliveira/wyndow/pull/37)
 - [OBS forum: window capture with virtual desktops](https://obsproject.com/forum/threads/window-capture-on-windows-10-virtual-desktop.132275/)
+- Chromium source: [native_window_occlusion_tracker_win.cc](https://chromium.googlesource.com/chromium/src/+/main/ui/aura/native_window_occlusion_tracker_win.cc), [hwnd_util.cc](https://chromium.googlesource.com/chromium/src/+/main/ui/gfx/win/hwnd_util.cc)
+- Microsoft: [Edge policy WindowOcclusionEnabled](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/windowocclusionenabled); Samsung: [window occlusion enabled](https://developer.samsung.com/browser/policy/window-occlusion-enabled.html)
+- Wallpaper Engine: [2.1 release notes (per-desktop wallpapers, experimental)](https://steamdb.info/patchnotes/8867475); Steam discussions (a developer-attributed reply that fullscreen pause needs focus, seen in search results; the thread was not opened): https://steamcommunity.com/app/431960/discussions/
 - CI runs (this research): [Experiment slide runs on `feature/slide-research`](https://github.com/MrPieGaming/WinGestures/actions/workflows/experiment-slide.yml), runs 49363513487 (thumbnails) and 49364570851 (DirectComposition)
