@@ -446,7 +446,7 @@ namespace ExperimentSlide
         private static Bitmap Capture(Rectangle r)
         {
             var bmp = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size, CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
+            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size, CopyPixelOperation.SourceCopy);
             return bmp;
         }
 
