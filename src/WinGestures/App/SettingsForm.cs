@@ -16,6 +16,8 @@ namespace WinGestures.App
         private readonly CheckBox _invertScroll;
         private readonly CheckBox _invertDesktop;
         private readonly CheckBox _debugLog;
+        private readonly CheckBox _checkUpdates;
+        private readonly CheckBox _autoInstall;
         private readonly GestureSettings _original;
         private readonly Button _apply;
         private GestureSettings _applied; // what is currently in effect; Apply is enabled when the form differs
@@ -62,6 +64,11 @@ namespace WinGestures.App
                 "How far to move while holding Back before a swipe counts.");
             _invertDesktop = AddCheck(table, "Invert desktop direction (swipe left goes to the desktop on the left)");
 
+            AddHeader(table, "Updates (version " + Updater.CurrentVersion + ")");
+            _checkUpdates = AddCheck(table, "Check for updates automatically (once a day, from GitHub)");
+            _autoInstall = AddCheck(table, "Install updates automatically");
+            _checkUpdates.CheckedChanged += (s, e) => _autoInstall.Enabled = _checkUpdates.Checked;
+
             AddHeader(table, "Troubleshooting");
             _debugLog = AddCheck(table, "Debug logging of button and gesture events");
 
@@ -101,7 +108,7 @@ namespace WinGestures.App
                 number.ValueChanged += (s, e) => { number.Tag = number.Value; UpdateApplyButton(); };
                 number.TextChanged += (s, e) => UpdateApplyButton(); // while typing, before the value is committed
             }
-            foreach (var c in new[] { _invertScroll, _invertDesktop, _debugLog })
+            foreach (var c in new[] { _invertScroll, _invertDesktop, _debugLog, _checkUpdates, _autoInstall })
                 c.CheckedChanged += (s, e) => UpdateApplyButton();
             UpdateApplyButton();
         }
@@ -149,6 +156,8 @@ namespace WinGestures.App
             s.InvertScroll = _invertScroll.Checked;
             s.InvertDesktopDirection = _invertDesktop.Checked;
             s.DebugLogging = _debugLog.Checked;
+            s.CheckForUpdates = _checkUpdates.Checked;
+            s.InstallUpdatesAutomatically = _autoInstall.Checked;
             return s.Normalize();
         }
 
@@ -173,6 +182,9 @@ namespace WinGestures.App
             _invertScroll.Checked = s.InvertScroll;
             _invertDesktop.Checked = s.InvertDesktopDirection;
             _debugLog.Checked = s.DebugLogging;
+            _checkUpdates.Checked = s.CheckForUpdates;
+            _autoInstall.Checked = s.InstallUpdatesAutomatically;
+            _autoInstall.Enabled = s.CheckForUpdates;
             foreach (var n in new[] { _scrollSpeed, _maxSpeed, _deadZone, _swipeDistance }) n.Tag = n.Value;
             UpdateApplyButton();
         }
@@ -187,6 +199,8 @@ namespace WinGestures.App
             s.InvertScroll = _invertScroll.Checked;
             s.InvertDesktopDirection = _invertDesktop.Checked;
             s.DebugLogging = _debugLog.Checked;
+            s.CheckForUpdates = _checkUpdates.Checked;
+            s.InstallUpdatesAutomatically = _autoInstall.Checked;
             return s.Normalize();
         }
 

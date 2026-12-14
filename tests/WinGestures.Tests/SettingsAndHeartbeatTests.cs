@@ -87,6 +87,25 @@ namespace WinGestures.Tests
             Assert.False(d.InvertScroll);
             Assert.False(d.InvertDesktopDirection); // natural: swipe left = desktop on the right
             Assert.False(d.DebugLogging);
+            Assert.True(d.CheckForUpdates);
+            Assert.True(d.InstallUpdatesAutomatically);
+        }
+
+        [Fact]
+        public void UpdateSettingsRoundTrip()
+        {
+            var s = new GestureSettings { CheckForUpdates = false, InstallUpdatesAutomatically = false };
+            var r = GestureSettings.FromText(s.ToText());
+            Assert.False(r.CheckForUpdates);
+            Assert.False(r.InstallUpdatesAutomatically);
+        }
+
+        [Fact]
+        public void OlderFilesWithoutUpdateKeysGetUpdatesOn()
+        {
+            var r = GestureSettings.FromText("Enabled=true\nDeadZone=12");
+            Assert.True(r.CheckForUpdates);
+            Assert.True(r.InstallUpdatesAutomatically);
         }
     }
 

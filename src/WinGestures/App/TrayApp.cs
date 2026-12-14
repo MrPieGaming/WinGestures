@@ -22,8 +22,21 @@ namespace WinGestures.App
         private SettingsForm _settingsForm;
         private bool _exiting;
 
-        public TrayApp(bool firstRun)
+        // Updates
+        private readonly StartupOptions _options;
+        private readonly ToolStripMenuItem _updateItem;
+        private readonly Timer _updateTimer = new Timer();
+        private DateTime _lastUpdateCheck = DateTime.MinValue;
+        private ReleaseInfo _available;
+        private Version _notifiedVersion;
+        private Version _failedVersion;
+        private bool _updateBusy;
+        private bool _balloonIsUpdate;
+        private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(24);
+
+        public TrayApp(bool firstRun, StartupOptions options)
         {
+            _options = options ?? new StartupOptions();
             _settings = SettingsStore.Load();
             Logger.DebugEnabled = _settings.DebugLogging;
 
@@ -38,11 +51,17 @@ namespace WinGestures.App
             menu.Items.Add(_startupItem);
             menu.Items.Add(new ToolStripMenuItem("Open log folder", null, (s, e) => OpenLogFolder()));
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersion) { Enabled = false });
+            _updateItem = new ToolStripMenuItem("Check for updates...", null, (s, e) => OnUpdateMenuItem());
+            menu.Items.Add(_updateItem);
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Exit", null, (s, e) => ExitApp()));
             menu.Opening += (s, e) => _startupItem.Checked = StartupManager.IsEnabled;
 
             _tray = new NotifyIcon { ContextMenuStrip = menu, Visible = false };
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
+            _tray.BalloonTipClicked += (s, e) => { if (_balloonIsUpdate && _available != null) PromptInstall(_available); };
+            _tray.BalloonTipClosed += (s, e) => _balloonIsUpdate = false;
 
             _service = new GestureService(_settings);
             try
@@ -64,11 +83,188 @@ namespace WinGestures.App
             UpdateTrayState();
             _tray.Visible = true;
 
-            if (firstRun)
+            if (_options.UpdatedFrom != null)
+            {
+                Logger.Info("updated from " + _options.UpdatedFrom + " to " + Updater.CurrentVersion);
+                _tray.ShowBalloonTip(5000, "WinGestures was updated",
+                    "Now running version " + Updater.CurrentVersion + " (was " + _options.UpdatedFrom + ").", ToolTipIcon.Info);
+            }
+            else if (firstRun)
             {
                 _tray.ShowBalloonTip(5000, "WinGestures is running",
                     "Hold Back and swipe to switch desktops, hold Forward to scroll. Right-click this icon for settings.",
                     ToolTipIcon.Info);
+            }
+
+            if (!_options.NoUpdateCheck)
+            {
+                // First check a minute after start (or at once with --update-now), then hourly ticks
+                // that check when a day has passed.
+                _updateTimer.Interval = _options.UpdateNow ? 1000 : 60 * 1000;
+                _updateTimer.Tick += (s, e) => OnUpdateTimer();
+                _updateTimer.Start();
+            }
+        }
+
+        // ---------------- updates ----------------
+
+        private void OnUpdateTimer()
+        {
+            _updateTimer.Interval = 60 * 60 * 1000;
+            if (_updateBusy || _exiting) return;
+
+            // An update found earlier that waited for an idle moment.
+            if (_available != null && WantsAutoInstall && !Equals(_available.Version, _failedVersion))
+            {
+                InstallUpdate(_available, automatic: true);
+                return;
+            }
+
+            bool due = _options.UpdateNow || (_settings.CheckForUpdates && DateTime.UtcNow - _lastUpdateCheck >= UpdateCheckInterval);
+            if (due) CheckForUpdates(manual: false);
+        }
+
+        private bool WantsAutoInstall
+        {
+            get { return _options.UpdateNow || (_settings.CheckForUpdates && _settings.InstallUpdatesAutomatically); }
+        }
+
+        private void OnUpdateMenuItem()
+        {
+            if (_available != null) PromptInstall(_available);
+            else CheckForUpdates(manual: true);
+        }
+
+        private async void CheckForUpdates(bool manual)
+        {
+            if (_updateBusy) return;
+            _updateBusy = true;
+            SetUpdateItem("Checking for updates...", false);
+            ReleaseInfo release = null;
+            try
+            {
+                release = await Updater.GetLatestAsync();
+                _lastUpdateCheck = DateTime.UtcNow;
+                bool newer = release.IsInstallable && ReleaseInfo.IsNewer(release.Version, Updater.CurrentVersion);
+                Logger.Info("update check: latest release " + release.Tag + (newer ? ", newer than " + Updater.CurrentVersion : ", up to date"));
+                _available = newer ? release : null;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("update check failed", ex);
+                if (manual) OfferReleasesPage("WinGestures could not check for updates.\n\n" + ex.Message);
+            }
+            finally
+            {
+                _updateBusy = false;
+                RefreshUpdateItem();
+            }
+
+            if (_exiting || release == null) return;
+            if (_available == null)
+            {
+                if (manual)
+                    MessageBox.Show("You have the latest version of WinGestures (" + Updater.CurrentVersion + ").", "WinGestures",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (manual) PromptInstall(_available);
+            else if (WantsAutoInstall) InstallUpdate(_available, automatic: true);
+            else if (!Equals(_notifiedVersion, _available.Version))
+            {
+                _notifiedVersion = _available.Version;
+                _balloonIsUpdate = true;
+                _tray.ShowBalloonTip(10000, "WinGestures " + _available.Version + " is available",
+                    "Click here to install it, or use Install update in the tray menu.", ToolTipIcon.Info);
+            }
+        }
+
+        private void PromptInstall(ReleaseInfo release)
+        {
+            if (_updateBusy) return;
+            var answer = MessageBox.Show(
+                "WinGestures " + release.Version + " is available (you have " + Updater.CurrentVersion + ").\n\n" +
+                "Yes: download and install it now. WinGestures restarts by itself.\n" +
+                "No: open the release page to see what changed.",
+                "WinGestures update", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
+            if (answer == DialogResult.Yes) InstallUpdate(release, automatic: false);
+            else if (answer == DialogResult.No) OpenUrl(release.PageUrl ?? Updater.ReleasesPage);
+        }
+
+        private async void InstallUpdate(ReleaseInfo release, bool automatic)
+        {
+            if (_updateBusy || _exiting) return;
+            // Never restart under the user's hand: wait for an idle moment (the timer retries).
+            if (automatic && _service.IsGestureActive) return;
+
+            _updateBusy = true;
+            SetUpdateItem("Downloading update...", false);
+            try
+            {
+                string file = await Updater.DownloadAsync(release);
+                if (_exiting) return;
+                for (int i = 0; i < 600 && _service.IsGestureActive; i++) await System.Threading.Tasks.Task.Delay(500);
+
+                Logger.Info("installing update " + release.Version);
+                Updater.InstallAndRestart(file, Updater.CurrentVersion);
+                ExitApp();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("update to " + release.Version + " failed", ex);
+                _failedVersion = release.Version;
+                string why = ex is UnauthorizedAccessException
+                    ? "WinGestures cannot replace its own file in\n" + Path.GetDirectoryName(Application.ExecutablePath) +
+                      "\n\nMove WinGestures.exe to a folder you can write to (for example in your user folder), or download the update yourself."
+                    : ex.Message;
+                if (automatic)
+                {
+                    _balloonIsUpdate = true;
+                    _tray.ShowBalloonTip(10000, "WinGestures could not update itself",
+                        "Click here for details, or see the log. You can download version " + release.Version + " from GitHub.", ToolTipIcon.Warning);
+                }
+                else
+                {
+                    OfferReleasesPage("Updating to " + release.Version + " failed.\n\n" + why);
+                }
+            }
+            finally
+            {
+                _updateBusy = false;
+                if (!_exiting) RefreshUpdateItem();
+            }
+        }
+
+        private void RefreshUpdateItem()
+        {
+            if (_available != null) SetUpdateItem("Install update " + _available.Version + "...", true, bold: true);
+            else SetUpdateItem("Check for updates...", true);
+        }
+
+        private void SetUpdateItem(string text, bool enabled, bool bold = false)
+        {
+            _updateItem.Text = text;
+            _updateItem.Enabled = enabled;
+            _updateItem.Font = new Font(_updateItem.Font, bold ? FontStyle.Bold : FontStyle.Regular);
+        }
+
+        private void OfferReleasesPage(string message)
+        {
+            if (MessageBox.Show(message + "\n\nOpen the WinGestures release page?", "WinGestures",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                OpenUrl(Updater.ReleasesPage);
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("could not open " + url, ex);
             }
         }
 
@@ -218,6 +414,8 @@ namespace WinGestures.App
             if (_exiting) return;
             _exiting = true;
             Logger.Info("exiting");
+            _updateTimer.Stop();
+            _updateTimer.Dispose();
             if (_settingsForm != null && !_settingsForm.IsDisposed) _settingsForm.Close();
             SystemEvents.SessionSwitch -= OnSessionSwitch;
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;

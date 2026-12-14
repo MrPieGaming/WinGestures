@@ -51,6 +51,12 @@ namespace WinGestures.Core
         /// <summary>Write button and gesture events to the log file.</summary>
         public bool DebugLogging { get; set; }
 
+        /// <summary>Check GitHub for a newer release shortly after start and once a day.</summary>
+        public bool CheckForUpdates { get; set; } = true;
+
+        /// <summary>Download and install a newer release without asking (only when no gesture is held).</summary>
+        public bool InstallUpdatesAutomatically { get; set; } = true;
+
         public GestureSettings Clone()
         {
             return (GestureSettings)MemberwiseClone();
@@ -87,6 +93,8 @@ namespace WinGestures.Core
             sb.AppendLine("InvertDesktopDirection=" + InvertDesktopDirection.ToString(c).ToLowerInvariant());
             sb.AppendLine("SwipeDistance=" + SwipeDistance.ToString(c));
             sb.AppendLine("DebugLogging=" + DebugLogging.ToString(c).ToLowerInvariant());
+            sb.AppendLine("CheckForUpdates=" + CheckForUpdates.ToString(c).ToLowerInvariant());
+            sb.AppendLine("InstallUpdatesAutomatically=" + InstallUpdatesAutomatically.ToString(c).ToLowerInvariant());
             return sb.ToString();
         }
 
@@ -116,6 +124,8 @@ namespace WinGestures.Core
             s.InvertDesktopDirection = GetBool(values, "InvertDesktopDirection", s.InvertDesktopDirection);
             s.SwipeDistance = GetInt(values, "SwipeDistance", s.SwipeDistance);
             s.DebugLogging = GetBool(values, "DebugLogging", s.DebugLogging);
+            s.CheckForUpdates = GetBool(values, "CheckForUpdates", s.CheckForUpdates);
+            s.InstallUpdatesAutomatically = GetBool(values, "InstallUpdatesAutomatically", s.InstallUpdatesAutomatically);
 
             // Version 1 saved every value on first run, so its old default speed cap would stick
             // forever. A file still holding exactly that default gets the new default instead.

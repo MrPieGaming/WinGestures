@@ -13,7 +13,8 @@
     <ApplicationIcon>Resources\WinGestures.ico</ApplicationIcon>
     <DebugType>embedded</DebugType>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
-    <Version>1.0.0</Version>
+    <!-- Release builds take the version from the git tag (see .github/workflows/build.yml). -->
+    <Version>1.0.2</Version>
     <Product>WinGestures</Product>
     <Description>Thumb-button gestures for Windows: swipe between virtual desktops and scroll from an anchor.</Description>
     <Copyright>Copyright © 2026</Copyright>
@@ -23,6 +24,8 @@
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
 
   <ItemGroup>

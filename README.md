@@ -15,12 +15,12 @@ Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works wit
 - **Just click** Back or Forward (press and release without swiping or leaving the dead zone) and you get a normal Back / Forward click.
 - Everything else your mouse does passes through untouched.
 
-It is a single small `.exe` (.NET Framework 4.8, which is built into Windows 10 and 11). No installer, no admin rights, no network access.
+It is a single small `.exe` (.NET Framework 4.8, which is built into Windows 10 and 11). No installer, no admin rights. It keeps itself up to date from this repository's releases (see [Updates](#updates)); apart from that it never touches the network.
 
 ## Download
 
 1. Open the [latest release](../../releases/latest) and download **WinGestures.exe**.
-2. Put it somewhere permanent, for example `C:\Users\<you>\Apps\WinGestures\WinGestures.exe`. (If you use **Start with Windows**, it remembers this location; if you move the exe later, just run it once from the new place.)
+2. Put it somewhere permanent that you can write to, for example `C:\Users\<you>\Apps\WinGestures\WinGestures.exe` (not `Program Files`, or it cannot update itself). If you use **Start with Windows**, it remembers this location; if you move the exe later, just run it once from the new place.
 
 ## First run
 
@@ -49,6 +49,8 @@ Right-click the tray icon:
 | **Settings...** | Opens the settings window (also: left-click the icon). |
 | **Start with Windows** | Starts WinGestures when you sign in (per-user, no admin needed). |
 | **Open log folder** | Opens `%APPDATA%\WinGestures\logs`. |
+| *WinGestures 1.0.2* | The version you are running (greyed out, for reference). |
+| **Check for updates...** | Checks GitHub now. When a newer version is known, this item reads **Install update x.y.z...** in bold. |
 | **Exit** | Stops WinGestures. |
 
 Only one copy runs at a time; starting it again just tells you it is already running.
@@ -63,6 +65,8 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | Invert scroll direction | off | | On: moving the mouse down scrolls up. |
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
 | Invert desktop direction | off | | Off = natural (swipe left → desktop on the right). On: swipe left → desktop on the left. |
+| Check for updates automatically | on | | Checks GitHub one minute after start, then once a day. |
+| Install updates automatically | on | | Installs a newer version by itself. Off: you get a notification and install with one click. |
 | Debug logging | off | | Writes button and gesture events to the log. Never logs keyboard input. |
 
 Distances are in logical pixels and are scaled for each monitor's display scaling, so they feel the same on a 100 % and a 200 % monitor.
@@ -72,6 +76,18 @@ Scroll speed grows with distance (to the power 1.4): just past the dead zone it 
 **Apply** puts changes into effect while the window stays open, so you can tune them as you try; it is greyed out when nothing has changed. **OK** applies and closes, **Cancel** closes without applying anything not yet applied.
 
 Settings are saved in `%APPDATA%\WinGestures\settings.ini`. Delete that file to go back to defaults.
+
+## Updates
+
+From version 1.0.2, WinGestures updates itself from this repository's [releases](../../releases):
+
+- One minute after it starts, and then once a day, it asks GitHub for the latest release. This is an anonymous request to `api.github.com`; nothing about you or your PC is sent.
+- If there is a newer version, it downloads `WinGestures.exe` and checks its size, its SHA-256 checksum (published with every release) and its version number. Anything that doesn't match is thrown away.
+- It then waits until you are not holding a thumb button, puts the new exe in place of the old one, and restarts. A notification tells you it was updated. The whole switch takes about a second.
+
+To decide yourself, untick **Install updates automatically** in Settings: you then get a notification, and clicking it (or **Install update...** in the tray menu) shows the update and installs it. Untick **Check for updates automatically** too to stop all network access; **Check for updates...** in the menu still works on demand.
+
+The exe has to be in a folder you can write to for this to work. If it isn't, WinGestures tells you and offers to open the release page.
 
 ## Troubleshooting
 
@@ -99,12 +115,15 @@ You need more than one virtual desktop to switch (Win+Tab → New desktop). Swip
 **A gesture fires when I just wanted to click.**
 Raise **Swipe distance** (Back) or **Dead zone** (Forward).
 
+**Updating failed.**
+Look in the log for the reason. You can always update by hand: exit WinGestures, download the new `WinGestures.exe` from the [releases](../../releases/latest), replace the old file and start it.
+
 **I want it gone.**
 Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%APPDATA%\WinGestures`.
 
 ### Logs
 
-`%APPDATA%\WinGestures\logs\WinGestures.log` always records start-up, errors and events like sleep/resume and hook reinstalls. Button and gesture events are added only when **Debug logging** is on. The log is capped at about 1 MB (one older file is kept). WinGestures never logs keyboard input and never connects to the network.
+`%APPDATA%\WinGestures\logs\WinGestures.log` always records start-up, errors and events like sleep/resume and hook reinstalls. Button and gesture events are added only when **Debug logging** is on. The log is capped at about 1 MB (one older file is kept). Update checks and installs are logged too. WinGestures never logs keyboard input, and its only network access is the update check described above.
 
 ## How it works
 
@@ -132,11 +151,13 @@ The exe is `src\WinGestures\bin\Release\net48\WinGestures.exe`.
 
 `tests\WinGestures.E2E` is an end-to-end check that injects synthetic thumb-button input into a running WinGestures and watches what it sends back. It moves the pointer, switches desktops and opens Task View, so it is meant for CI, not your own desktop.
 
-GitHub Actions (`.github/workflows/build.yml`) builds, runs the unit tests, starts the exe and checks it stays running, runs the end-to-end check, and on a `v*` tag publishes a release with `WinGestures.exe`. To release a new version:
+GitHub Actions (`.github/workflows/build.yml`) builds, runs the unit tests, starts the exe and checks it stays running, runs the end-to-end check, and on a `v*` tag publishes a release with `WinGestures.exe` and its `WinGestures.exe.sha256` (which the updater uses). On other builds it also runs a real self-update: a copy built as version 0.0.1 is started with `--update-now` and must replace itself with the latest release and restart. To release a new version, raise `<Version>` in `src\WinGestures\WinGestures.csproj`, then:
 
 ```powershell
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.0.3
+git push origin v1.0.3
 ```
+
+Command-line options (not needed in normal use): `--no-update-check` (no network in this run), `--update-now` (check at once and install a newer release without asking).
 
 The icon is generated by `tools\make-icon.ps1`.

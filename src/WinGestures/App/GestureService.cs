@@ -56,6 +56,9 @@ namespace WinGestures.App
 
         public bool IsHookInstalled { get { return _hook.IsInstalled; } }
 
+        /// <summary>True while a thumb button is held for a gesture.</summary>
+        public bool IsGestureActive { get { return _filter.Active != GestureButton.None; } }
+
         public void Start()
         {
             _stopping = false;

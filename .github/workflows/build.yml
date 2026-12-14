@@ -20,13 +20,14 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $v = '1.0.0'
-          if ('${{ github.ref }}' -like 'refs/tags/v*') { $v = '${{ github.ref_name }}'.TrimStart('v') }
-          "version=$v" >> $env:GITHUB_OUTPUT
-          "Version: $v"
+          # Tag builds use the tag's version; other builds use <Version> from the project file.
+          $prop = ''
+          if ('${{ github.ref }}' -like 'refs/tags/v*') { $prop = '-p:Version=' + '${{ github.ref_name }}'.TrimStart('v') }
+          "prop=$prop" >> $env:GITHUB_OUTPUT
+          "Version property: '$prop'"
 
       - name: Build
-        run: dotnet build WinGestures.sln -c Release -p:Version=${{ steps.version.outputs.version }}
+        run: dotnet build WinGestures.sln -c Release ${{ steps.version.outputs.prop }}
 
       - name: Unit tests
         run: dotnet test tests/WinGestures.Tests/WinGestures.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
@@ -35,7 +36,8 @@ jobs:
         shell: pwsh
         run: |
           $exe = Resolve-Path 'src/WinGestures/bin/Release/net48/WinGestures.exe'
-          $p = Start-Process $exe -PassThru
+          "Built version: $((Get-Item $exe).VersionInfo.FileVersion)"
+          $p = Start-Process $exe -ArgumentList '--no-update-check' -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "WinGestures.exe exited early with code $($p.ExitCode)" }
           $log = Join-Path $env:APPDATA 'WinGestures\logs\WinGestures.log'
@@ -57,12 +59,23 @@ jobs:
           if (-not $p) { throw 'WinGestures.exe is no longer running' }
           "WinGestures.exe is still running after the end-to-end test."
           Stop-Process -Id $env:WG_PID
+          Start-Sleep -Seconds 1
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $exe = 'src/WinGestures/bin/Release/net48/WinGestures.exe'
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "$hash  WinGestures.exe" | Set-Content -NoNewline -Encoding ascii 'src/WinGestures/bin/Release/net48/WinGestures.exe.sha256'
+          "SHA-256: $hash"
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:
           name: WinGestures
-          path: src/WinGestures/bin/Release/net48/WinGestures.exe
+          path: |
+            src/WinGestures/bin/Release/net48/WinGestures.exe
+            src/WinGestures/bin/Release/net48/WinGestures.exe.sha256
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -70,13 +83,44 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $exe = 'src/WinGestures/bin/Release/net48/WinGestures.exe'
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $dir = 'src/WinGestures/bin/Release/net48'
+          $hash = (Get-FileHash "$dir/WinGestures.exe" -Algorithm SHA256).Hash
           $notes = @"
-          Download **WinGestures.exe** below and run it. No installer, needs nothing else (Windows 10 or 11).
+          Download **WinGestures.exe** below and run it. No installer, needs nothing else (Windows 10 or 11). If you already run WinGestures 1.0.2 or later, it updates itself.
 
           The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**. See the README for details.
 
           SHA-256: ``$hash``
           "@
-          gh release create '${{ github.ref_name }}' $exe --title 'WinGestures ${{ github.ref_name }}' --notes $notes
+          gh release create '${{ github.ref_name }}' "$dir/WinGestures.exe" "$dir/WinGestures.exe.sha256" --title 'WinGestures ${{ github.ref_name }}' --notes $notes
+
+      # A real self-update against the latest published release: an old-versioned copy is
+      # started with --update-now and must replace itself and restart as the new version.
+      # Not on tag builds, whose release is not published yet at this point.
+      - name: Self-update test against the latest release
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $latest = (gh release view --repo '${{ github.repository }}' --json tagName --jq .tagName).TrimStart('v')
+          "Latest release: $latest"
+          $dir = Join-Path $env:RUNNER_TEMP 'selfupdate'
+          dotnet build src/WinGestures/WinGestures.csproj -c Release -p:Version=0.0.1 -o $dir | Out-Null
+          $exe = Join-Path $dir 'WinGestures.exe'
+          "Starting $exe, version $((Get-Item $exe).VersionInfo.FileVersion)"
+          $log = Join-Path $env:APPDATA 'WinGestures\logs\WinGestures.log'
+          Start-Process $exe -ArgumentList '--update-now'
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            $v = (Get-Item $exe).VersionInfo.FileVersion
+            $running = Get-Process WinGestures -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+            if ($v -like "$latest*" -and $running -and (Select-String -Path $log -Pattern 'updated from 0.0.1' -Quiet)) { $ok = $true; break }
+          }
+          Get-Content $log -Tail 15
+          Get-ChildItem $dir -Filter 'WinGestures.exe*' | Format-Table Name, Length
+          Get-Process WinGestures -ErrorAction SilentlyContinue | Stop-Process
+          if (-not $ok) { throw "the 0.0.1 copy did not update itself to $latest and restart" }
+          if (Test-Path "$exe.old") { Start-Sleep 2 }
+          "Self-update to $latest worked: file replaced, new version running."
