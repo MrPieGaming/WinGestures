@@ -1,0 +1,375 @@
+# A macOS-style live desktop slide for WinGestures: research report
+
+Date: 14 December 2026. Branch: `claude/slide-research-0c55dc` (the experiment also ran from `feature/slide-research`).
+
+The question: can WinGestures make "hold Back and move the mouse" slide between virtual desktops the way a
+trackpad swipe moves between full-screen Spaces on macOS? The slide should follow the hand, keep apps
+running with no frozen snapshot, and add no noticeable performance cost.
+
+How each claim is marked:
+
+- **[verified]**: measured in this research, in the GitHub Actions experiment (Windows Server 2025, build 26100.33828,
+  1024×768, 64 Hz, software-rendered DWM, animations off) or by reading the cited source code.
+- **[source]**: stated by the cited document or project, not checked here.
+- **[inferred]**: my reasoning from the evidence. Not measured.
+
+## Summary
+
+- **macOS** does not use a snapshot. Each app draws into its own window surface and WindowServer, the compositor,
+  places those surfaces on screen. During a Space swipe the Dock turns the finger's progress into a position and
+  WindowServer draws both Spaces' windows at that offset. The apps never notice. [source/inferred]
+- **Windows can do the same thing.** A DWM thumbnail of a window on *another* virtual desktop is **live**. The
+  window is cloaked, but DWM keeps compositing whatever the app draws. [verified] Windows' own four-finger touchpad
+  swipe already works this way inside Explorer, using DirectComposition thumbnails of each window [source]. Nothing
+  outside Explorer can drive that code without injecting into Explorer, so WinGestures has to build its own.
+- **The catch is the apps.** Chromium-based apps (Edge, Chrome, Discord, VS Code, Spotify and other Electron apps)
+  **stop drawing while their window is on another desktop.** Their thumbnail shows the last frame from when you left
+  that desktop. [verified with Edge 158] Edge started drawing again about 65–80 ms after the real switch [verified, coarse].
+- **Recommended design:** while Back is held, show a topmost, click-through overlay per monitor. It holds live DWM
+  thumbnails of the current desktop's windows and the neighbouring desktop's windows, plus that desktop's wallpaper,
+  and it follows the mouse 1:1. Make the real, non-animated `SwitchDesktop` call under the overlay **early**, as soon
+  as the gesture has a direction. The incoming windows are then genuinely visible to their apps and play live, as on
+  macOS. If the user cancels, switch back. On release, a spring settles the slide, then the overlay is removed.
+  Idle cost is zero.
+- **Cost:** about 1,500 lines of production code and 500 lines of tests for the full version, or about 900 for a
+  minimal version. Runtime cost is small: a few milliseconds of CPU to set up, under 0.1 ms of CPU per frame on the
+  DirectComposition path, and about 0.1–0.3 ms per window per frame on the public-API path. GPU cost is drawing
+  about two extra screens per frame, only during the gesture.
+
+---
+
+## 1. How macOS does it
+
+### 1.1 The gesture and who runs it
+
+- "Swipe between full-screen apps" is a three- or four-finger horizontal swipe on a trackpad, or a two-finger swipe
+  on a Magic Mouse. Non-Apple mice have no native gesture: their buttons can only send Control-Arrow, which plays a
+  fixed animation that does not follow the hand. [source: [Apple, Multi-Touch gestures](https://support.apple.com/en-us/102482);
+  [Apple Community](https://discussions.apple.com/thread/256195960): swipes follow finger speed, Control-Arrow runs at
+  a fixed rate]
+- The trackpad driver turns the swipe into private "dock swipe" events: a `kCGSEventDockControl` (type 30) event
+  paired with a `kCGSEventGesture` (type 29) companion. These carry the **phase** (began/changed/ended), the
+  **cumulative progress** and the **velocity**. **The Dock**, not WindowServer, owns the state machine. It decides
+  where the Spaces sit and whether the switch completes. [source: [jorvik notes](https://jorvik-software.pages.dev/notes/2026/04/10/when-the-stars-align)
+  gives CGEvent fields 132 = phase, 124 = progress, 129 = velocity; [iss](https://github.com/joshuarli/iss) taps
+  these events and replays them]
+- Proof that velocity drives the release decision: tools such as *iss* and *InstantSpaceSwitcher* post a begin and an
+  end event with a very high velocity (about ±400). The Dock then completes the switch with no visible animation.
+  [source: iss README, jorvik notes]
+- At the first or last Space the Dock itself refuses to move further. Users see this as a rubber-band bounce.
+  [source: iss README says "the Dock itself handles attempts to move past the first or last space"; the bounce is
+  common knowledge and was not measured here]
+
+### 1.2 Why apps keep running mid-swipe (confirmed, with one correction)
+
+- On macOS every app draws its windows into its own backing store, a GPU surface (IOSurface). **WindowServer**
+  (the Quartz Compositor) is the only process that composes those surfaces into the screen image, and it also routes
+  input. [source: [Wikipedia, Quartz Compositor](https://en.wikipedia.org/wiki/Quartz_Compositor);
+  [Eclectic Light, "WindowServer: display compositor and input event router"](https://eclecticlight.co/2020/06/08/windowserver-display-compositor-and-input-event-router/)]
+- So a Space swipe is a **compositor transform**. The Dock tells WindowServer (through private SkyLight calls) to
+  show the windows of both Spaces and offset them by the swipe progress. The apps keep drawing into their surfaces
+  as usual, and every composed frame shows their newest content. That is why video keeps playing: nothing is
+  snapshotted. [inferred from the architecture. Apple documents no swipe internals. The SkyLight calls involved
+  (`SLSShowSpaces`, `SLSHideSpaces`, `SLSManagedDisplaySetCurrentSpace`) appear in reverse-engineering notes:
+  [jorvik redux](https://jorvik-software.pages.dev/notes/2026/04/11/when-the-stars-align-redux),
+  [SkyLightInternals gist](https://gist.github.com/hym3242/28c83569bf23b351eb015fc22d0333d0)]
+- **Correction / nuance:** apps can find out when their window is not visible (`NSWindow.occlusionState`) and throttle
+  rendering then. Chromium on macOS does this. [source: [Chromium Mac occlusion design](https://www.chromium.org/developers/design-documents/mac-occlusion)]
+  A window on an inactive Space is not visible, so a browser there may be paused. When the swipe reveals that Space,
+  WindowServer reports it visible and the app resumes within a frame or two. So "fully live" holds for the outgoing
+  Space. The incoming Space is live within a frame or two of the gesture starting. [inferred; the user can check
+  this on their Mac, see the open questions]
+
+### 1.3 Feel: tracking, release, spring, edges, look
+
+- **1:1 tracking:** the Spaces follow the fingers, and pausing the fingers pauses the slide mid-transition.
+  [source: Apple Community thread above]
+- **Release:** completion depends on how far you dragged and how fast you were moving at release. A fast flick
+  completes even from a short drag, and a slow release under about half way snaps back. Apple publishes no
+  thresholds or spring constants, and none were found in reverse-engineering sources. [source/inferred]
+- **A tuned approximation exists.** *Interspace* ([github.com/cnrad/interspace](https://github.com/cnrad/interspace)),
+  a macOS app that replaces the Dock's swipe with its own overlay, uses these values [source, read from its
+  `Config.swift`, `TransitionMath.swift` and `TransitionController.swift`]:
+  - progress = finger travel × 0.9 per trackpad width (× sensitivity), with the natural direction taken from the system setting;
+  - commit if |progress| > 0.25, **or** if release velocity > 1.5 Spaces/s and progress > 0.03; velocity is clamped to ±8;
+  - snap with a **critically damped spring** (damping ratio 1.0, response 0.19 s; ω = 2π/response,
+    k = ω², c = 2ω), integrated in fixed 2 ms steps so it behaves the same at any refresh rate;
+  - rubber band past the first or last Space: `(1 − 1/(d·0.55/0.12 + 1)) · 0.12`, at most 12% of a screen;
+  - visual: a 28 pt gap between screens, slight scale-down (to 94%), dimming of the off-centre screen and a shadow.
+    These are Interspace's own design choices, not necessarily Apple's.
+- **Duration:** it depends on the release velocity, typically a few hundred milliseconds. Users report that the
+  animation is slower on 120 Hz displays than on 60 Hz ones [source: Interspace README; Apple Community threads,
+  unverified]. Control-Arrow plays a fixed animation.
+- **Reduce Motion** (System Settings › Accessibility › Motion) replaces the slide with a **crossfade** of about the
+  same length. [source: [OSXDaily](https://osxdaily.com/2018/12/17/how-reduce-motion-mac-disable-animations/),
+  Apple Community thread above]
+- **Gap and shadow:** recent macOS shows a thin dark gap and a soft shadow between the sliding Spaces. [inferred from
+  observation, not measured. The user can confirm by recording a slow swipe on their Mac.]
+
+### 1.4 Focus and input
+
+- The Dock consumes the gesture, so apps receive no scroll or move events while it is in progress. [source: dock-swipe
+  events go to the Dock; iss/Interspace suppress them before the Dock sees them]
+- When the switch completes, keyboard focus and the menu bar move to the app that was last active on the target
+  Space. A cancelled swipe leaves focus where it was. [inferred, standard macOS behaviour]
+
+---
+
+## 2. What Windows allows
+
+### 2.1 Measured on Windows build 26100 (GitHub Actions)
+
+The experiment is in `tests/ExperimentSlide/` and its workflow copy is in `docs/research/macos-space-swipe/`. It
+created a second desktop and opened a plain GDI test app (repaints every 33 ms) and two Edge windows there. It went
+back to desktop 1 and showed a topmost tool window with DWM thumbnails of those windows. Logs:
+`docs/research/macos-space-swipe/ci-run-49363513487-log.txt` and `ci-run-49364570851-dcomp-log.txt`.
+
+| # | Finding | Evidence |
+|---|---|---|
+| W1 | Windows on another desktop are DWM-cloaked (`DWMWA_CLOAKED = 2`, shell cloak) and `IsWindowOnCurrentVirtualDesktop` is false. | [verified] |
+| W2 | **`DwmRegisterThumbnail` of such a cloaked window works and is live.** The GDI app's thumbnail changed 83% of its pixels each second while cloaked, the same as a window on the current desktop (85%). | [verified] `thumbs-t0.png` vs `thumbs-t2.png`: B went from 277 to 322 |
+| W3 | **Edge stops drawing while on another desktop.** Its thumbnail changed 0.000 over 2 s. The same page in Edge started with `--disable-features=CalculateNativeWinOcclusion` stayed live (58%). So DWM is not freezing it: Chromium's occlusion tracker throttles windows on other desktops. | [verified]; matches [Chromium docs](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_native_window_occlusion_tracking.md): "Windows on other virtual desktops are considered occluded… rendering stops" |
+| W4 | After a real switch, Edge's thumbnail changed again within 65–78 ms. Sampling was only every ~60 ms, so this is an upper bound. | [verified, coarse] |
+| W5 | A **topmost `WS_EX_TOOLWINDOW` window is not cloaked by a desktop switch**: it stays on screen through `SwitchDesktop`. A normal window was cloaked. So an overlay survives the commit. | [verified] |
+| W6 | An opaque topmost tool window covering Edge did **not** make Edge stop drawing. Chromium does not count tool windows as occluders. | [verified] (EDGE1 stayed live under the overlay after the switch) |
+| W7 | The non-animated internal `SwitchDesktop` (vtable slot 9) returned in 11.5–12.6 ms, and the desktop was confirmed current after 16–22 ms. `SwitchDesktopWithAnimation` (slot 22) **blocks the caller for 426–484 ms** even with animations off. | [verified, CI with few windows] |
+| W8 | `DwmRegisterThumbnail` takes 0.03–0.7 ms and `DwmUpdateThumbnailProperties` takes 0.06–1.0 ms per call. Moving 4 thumbnails every frame cost 1.0 ms/frame of API calls. Moving 32 cost 3.0–3.2 ms/frame (≈0.1 ms per call) and the median frame interval rose from 16 to 25–26 ms. | [verified on a VM with software rendering; real hardware will be faster but the per-call cost is a cross-process round trip] |
+| W9 | The undocumented **`DwmpCreateSharedThumbnailVisual`** (dwmapi ordinal 147) works on 26100. It returns a DirectComposition visual holding a live thumbnail, **also of a cloaked window**. Moving the whole tree costs **33–50 µs of CPU per frame** (one `SetOffsetX` and one `Commit`), with no frame-interval penalty. **But only the first call per device/destination succeeded.** Further calls returned `E_INVALIDARG`, and one source window always did. The cause is unknown: probably a wrong guess at the signature on this build. | [verified] `dcomp-thumbnail.png`; signature from [ADeltaX](https://blog.adeltax.com/dwm-thumbnails-but-with-idcompositionvisual/) |
+| W10 | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` hides the overlay from screen capture (98% of the captured area changed to what is underneath). | [verified] |
+| W11 | `PrintWindow(PW_RENDERFULLCONTENT)` of a cloaked window works in 29–44 ms. It gives a snapshot, and for Edge only its last (stale) frame. Useful only as a fallback. | [verified] |
+
+![thumbnails at t0](macos-space-swipe/thumbs-t0.png) ![thumbnails 2 s later](macos-space-swipe/thumbs-t2.png)
+
+*Top left: a window on the current desktop. Top right: a window on the other desktop (cloaked), still live. Bottom
+left: Edge on the other desktop, frozen at 382. Bottom right: Edge with occlusion tracking off, live.*
+
+### 2.2 From sources (not measured here)
+
+- **Windows already has an interactive slide.** Precision-touchpad four-finger swipes run in Explorer
+  (`twinui.pcshell.dll`): `VirtualDesktopGestureHandler::InitializeContext`, `VirtualDesktopGestureWindow` (creates a
+  `VirtualDesktopGestureSwitcher` window), `MakeBackgroundThumbnail`/`MakeBackgroundThumbnailFromThumbnailCache`
+  (wallpaper images from the shell thumbnail cache, plus a walk over all top-level windows), and
+  `VirtualDesktopGestureWindow::Commit(IVirtualDesktopGestureHandlerPrivate*, …, float, bool)` for the release. The
+  settle animation is built with UI Animation storyboards on `CDCompAbstractThumbnail` (`twinui.dll`).
+  [source: Windhawk mods [smooth-virtual-desktop-switching](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/smooth-virtual-desktop-switching.wh.cpp)
+  and [faster-virtual-desktop-switching](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/faster-virtual-desktop-switching.wh.cpp),
+  [PR #7915](https://github.com/ramensoftware/windhawk-mods/pull/7915)]. In other words, Microsoft builds it from
+  DirectComposition thumbnails of each window plus a wallpaper image [inferred from the symbol names], the same
+  design recommended below. **WinGestures cannot drive it.** It is reachable only through code injected into
+  Explorer (the Windhawk approach) or a virtual precision-touchpad HID driver. `InjectSyntheticPointerInput` supports
+  only touch and pen. [source: [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-injectsyntheticpointerinput)]
+  Both are out of scope for a single exe with no installer.
+- **Desktop Duplication API** captures only the composed screen, so it cannot see other desktops. [inferred from its
+  design]
+- **Windows.Graphics.Capture** of a window on another desktop: OBS users report black or frozen captures in that case
+  [source: [OBS forum](https://obsproject.com/forum/threads/window-capture-on-windows-10-virtual-desktop.132275/)].
+  Even where it works, it copies every frame into the capturing process's GPU memory. DWM thumbnails need no copy and
+  no work in the app, so they are strictly better here. Not tested.
+- **Task View** shows other desktops' windows. Explorer has private access to the same thumbnails. [inferred]
+- **Prior art:** the *wyndow* project's animation spike chose public `DwmRegisterThumbnail` updated every frame over
+  the DComp variant. It noted that thumbnails lack the window drop shadow and that a UWP app (Settings) "keeps its
+  old layout while cloaked". [source: [wyndow PR #37](https://github.com/fmgoliveira/wyndow/pull/37)] No existing
+  Windows tool was found that does a live, finger-tracking slide for a mouse.
+
+### 2.3 Consequences for "live" on Windows
+
+| Window on the incoming desktop | Live during the slide if the switch is made at the end | …if the switch is made at the start |
+|---|---|---|
+| Classic Win32 / D3D apps, games, Parsec, video players | live (W2) | live |
+| Chromium/Electron (Edge, Chrome, Discord, VS Code, Spotify…) | **frozen at the frame from when you left that desktop**, then jumps (W3) | live within ~1–5 frames (W4) |
+| UWP/WinUI apps that react to visibility | may be stale [source: wyndow] | live |
+| Exclusive-fullscreen games, DRM video, windows that exclude themselves from capture | black or empty in thumbnails [inferred] | same |
+
+The outgoing desktop is the mirror image. Made at the end, it stays live. Made at the start, its Chromium windows
+freeze at the frame from the moment the gesture began, which is fresh and is sliding away.
+
+---
+
+## 3. Recommended design for WinGestures
+
+### 3.1 Gesture mapping (hold Back + move)
+
+- The press works as today: Back is swallowed, the pointer is frozen, and movement comes from the hook's blocked
+  `WM_MOUSEMOVE` deltas.
+- **Direction lock:** after about 8–12 px of travel, decide horizontal or vertical. Vertical keeps today's
+  one-shot Task View. Horizontal starts the slide.
+- **Progress:** `p = −Σdx / travel`, in natural direction (move left → the desktop on the right comes in). `travel`
+  is a setting, by default about 35–40% of the monitor width in mouse counts, so a comfortable wrist movement covers
+  one desktop. Mouse deltas arrive at up to 1000 Hz. Keep only the latest value per frame. Past the first or last
+  desktop, apply Interspace's rubber band (at most 12%).
+- **Release of Back = finger lift.** Velocity is a least-squares slope over the last 60–80 ms of samples. Commit if
+  |p| > 0.35 (a mouse lacks a trackpad's precision, so a little more than Interspace's 0.25), or if velocity exceeds
+  about 1.5 desktops/s in the same direction with |p| > 0.03. Otherwise cancel.
+- **Settle:** a critically damped spring (response 0.20–0.25 s), integrated in fixed 2 ms steps and seeded with the
+  release velocity. It should end in about 150–300 ms.
+- One slide moves one desktop. Today's "flick fires once at the threshold" stays as a setting and as the fallback.
+
+### 3.2 What is live and what is a snapshot
+
+- **Live:** every visible window of the current desktop and of the target desktop, through DWM thumbnails, plus
+  the taskbar and windows pinned to all desktops. Those are kept fixed, not sliding.
+- **Snapshot:** only the **wallpaper** of the target desktop, decoded once and cached, scaled to the monitor. If all
+  desktops share one wallpaper (common), use a live thumbnail of the desktop window (`Progman`/`WorkerW`) for both
+  sides, and nothing is cached at all.
+- **Made live by switching early (recommended):** as soon as the direction locks, call the non-animated
+  `SwitchDesktop` to the target **under the overlay** (~12–22 ms, W7). The incoming apps are uncloaked, so Chromium
+  and UWP apps resume drawing (W4), and the overlay keeps showing them through thumbnails. If the gesture is
+  cancelled, switch back under the overlay. Trade-offs:
+  - focus moves at the start of the gesture rather than the end;
+  - a cancel costs a second switch;
+  - the outgoing desktop's Chromium windows freeze for the remaining ~0.3 s;
+  - a "late commit" setting can keep today's semantics.
+
+### 3.3 Frame pipeline
+
+1. **Gesture start (direction locked), t = 0:**
+   1. Enumerate windows (`EnumWindows`, top-down z-order). Keep visible, non-minimised windows: uncloaked ones for
+      the current desktop, and for the target desktop those whose `IVirtualDesktopManager.GetWindowDesktopId` equals
+      its id.
+   2. Clip each window to each monitor.
+   3. Show one pre-created overlay window per monitor: topmost, `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+      WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP`, optionally `WDA_EXCLUDEFROMCAPTURE`.
+   4. Build two layers per monitor: wallpaper, window thumbnails in z-order, and fixed taskbar/pinned thumbnails on top.
+2. **First frame:** setup is a few ms of CPU (W8/W9), so the overlay is on screen at the next composition,
+   about 1–2 frames (7–14 ms at 144 Hz) after the direction lock. While the overlay is at offset 0 it shows exactly
+   what the screen showed, so its appearance is invisible.
+3. **Early commit:** `SwitchDesktop(target)` runs on the desktop-API thread. The overlay is a tool window, so it
+   stays up (W5).
+4. **Per frame (render thread, paced by `DwmFlush`, only while the gesture runs):** read the latest progress and
+   set the two layer offsets plus a gap/shadow strip, then commit.
+   - **Path A (preferred): DirectComposition.** One `SetOffsetX` per layer and one `Commit`: ~0.03–0.05 ms of CPU
+     per frame, atomic, and independent of the number of windows (W9). Needs one shared-thumbnail visual per window,
+     which **does not work yet** past the first (W9). It needs a reverse-engineering spike on the
+     `DwmpCreateSharedThumbnailVisual` signature for build 26100/26300.
+   - **Path B (works today): public `DwmRegisterThumbnail`** on the overlay window, with `DwmUpdateThumbnailProperties`
+     per window per frame: ~0.1–0.3 ms each on the CI VM (W8). Updates are not atomic across thumbnails, so windows
+     may be a frame apart while moving [inferred]. A cheaper public variant to try is two host windows per monitor
+     (one per layer) moved with one `DeferWindowPos` per frame and clipped to the monitor with `SetWindowRgn`
+     [inferred, not measured].
+5. **Release:** the spring runs in the same loop. Path A could instead hand DirectComposition a cubic animation so
+   DWM runs it without the app [inferred].
+6. **End:**
+   - If the switch was not already made (late-commit mode), switch now (~15–20 ms).
+   - Wait until `GetCurrentDesktop` equals the target and two `DwmFlush` calls have passed.
+   - Hide the overlay, or fade it over ~80 ms to hide small mismatches. Because the thumbnails are live and already in
+     place, the hand-off is almost pixel-identical.
+   - Release the thumbnails. Keep the D3D/DComp device and the overlay windows hidden for reuse, with no timers.
+7. **Watchdog:** the overlay is removed 2 s after a release, whatever happens. Explorer restarting mid-gesture means
+   cancel and remove.
+
+### 3.4 Fallbacks
+
+- Desktop API unavailable, overlay/DComp creation fails, a secure desktop or lock screen, or only one desktop: use
+  today's one-shot switch (slot 22, or the keys). With one desktop, rubber band only.
+- Windows animations off (`SPI_GETCLIENTAREAANIMATION` = 0, Windows' counterpart of Reduce Motion): crossfade the
+  two layers in place of sliding, or switch instantly, as on macOS.
+- Foreground window is exclusive fullscreen (rare on Windows 11): skip the slide.
+
+### 3.5 Multi-monitor, DPI, HDR, refresh rate
+
+- Windows virtual desktops switch **all monitors at once**, so all monitors slide together, each with its own
+  overlay. This differs from macOS's per-display Spaces, but it is what Windows' own animation does. Windows that
+  span monitors are clipped per monitor with `rcSource`.
+- WinGestures is already per-monitor DPI aware v2. All rectangles are physical pixels, so mixed DPI needs no scaling
+  logic. [inferred]
+- HDR: DWM composes the thumbnails itself, so HDR content stays HDR. The cached wallpaper is SDR and is shown at the
+  SDR white level, like the real wallpaper. [inferred]
+- 120–144 Hz: the per-frame work is tiny (W9). DWM, not the app, sets the pace.
+
+---
+
+## 4. Implementation estimate (C#, .NET Framework 4.8, P/Invoke and vtable COM only)
+
+| Component | Lines (approx.) |
+|---|---|
+| `SlideTracker` (Core, pure): direction lock, progress, rubber band, velocity fit, commit rule, fixed-step spring | 250 |
+| Window collector: z-order enumeration, cloak and desktop-id checks, monitor clipping, taskbar and pinned windows, exclusions | 250 |
+| Wallpaper cache per desktop and monitor: registry path, fit modes (fill/fit/stretch/centre/tile/span), shared-wallpaper shortcut | 200 |
+| Overlay windows and lifecycle: per monitor, show/hide, watchdog, `DwmFlush` render loop thread | 300 |
+| Renderer B (public thumbnails) | 200 |
+| Renderer A (D3D11 + DComp device, visuals, wallpaper surface through `IDCompositionSurface`/GDI, gap/shadow bitmap, ordinal 147) | 400 |
+| `VirtualDesktopApi` additions: switch to a given desktop without animation, list desktops and ids, wallpaper path | 80 |
+| `GestureService`/engine integration and settings (enable slide, travel distance, early/late commit) | 150 |
+| Unit tests for the tracker, spring and collector filtering | 300 |
+| E2E on CI: slide completes or cancels, overlay gone, desktop correct, nothing left behind | 200 |
+
+- **Full version:** about 1,800 lines, of which about 1,300 are production code. A rough guess at effort: a few
+  focused sessions, plus a reverse-engineering spike for renderer A.
+- **Minimal version** (renderer B only, early commit, same-wallpaper case via the `Progman` thumbnail, otherwise a
+  plain dark background): about 900 lines including tests.
+
+Neither the 500–800-line estimate for a snapshot overlay nor this one includes tuning time on the user's hardware.
+
+## 5. Expected performance cost
+
+- **Idle:** zero CPU and no timers or threads. Memory: a few MB for the kept D3D/DComp device and hidden overlay
+  windows, or none if they are created per gesture (+20–50 ms to the first frame). Cached wallpapers cost
+  width×height×4 per desktop per monitor (about 15 MB at 2560×1440). Cache only the neighbours of the current
+  desktop, or nothing when all desktops share one wallpaper.
+- **Per gesture, CPU:** enumeration plus thumbnail setup of about 2–10 ms. Per frame, under 0.1 ms on path A, or
+  about 0.1–0.3 ms per window on path B (a VM figure). One or two switches cost about 15–25 ms each, off the UI
+  thread.
+- **Per gesture, GPU:** DWM draws up to two extra screens of thumbnails per frame (roughly 2 × 1440p reads at
+  144 Hz), negligible on a discrete GPU. While the overlay is up, a full-screen flip-model app (e.g. Parsec) leaves
+  independent flip and is composed. That can cost one frame of latency at the start and end. [inferred]
+- **Latency to the first frame:** about 1–2 compositions after the direction lock (W8/W9).
+
+What will look different from macOS:
+
+- incoming Chromium/UWP content may need 1–5 frames to resume (early commit), or stays stale for the whole slide
+  (late commit);
+- the outgoing desktop's Chromium windows freeze for the rest of the gesture (early commit);
+- window drop shadows are missing from thumbnails [source: wyndow];
+- DRM video and protected windows show black;
+- the mouse lacks a trackpad's precision, so travel and thresholds need tuning;
+- all monitors move together.
+
+## 6. Open risks
+
+1. **Undocumented interfaces:** `IVirtualDesktopManagerInternal` is already in use. Ordinal 147 is new, has a
+   partly unknown signature (W9), and may change with Windows updates. Renderer B is the safety net.
+2. **Switch speed on real machines:** W7 was measured on a VM with three windows. Forum reports of slow Windows 11
+   switching (wallpaper loading, many windows) concern the animated path, but the non-animated call has not been
+   timed on the user's PC (this research does not switch desktops there).
+3. **Early commit side effects:** focus moves early, keystrokes during the gesture go to the new desktop, and the
+   taskbar redraws under the overlay. A cancel means two switches, so rapid back-and-forth may expose Explorer races.
+4. **The overlay may fail to disappear** if the app hangs or crashes mid-gesture. Mitigations: the watchdog, a
+   `WM_DESTROY` on exit, and the overlay being click-through. An abnormal exit kills the windows anyway.
+5. **Elevated windows:** DWM thumbnails of elevated windows from a non-elevated process are expected to work
+   [inferred, not tested; the CI runner is admin]. The hook still cannot see input when an elevated window is
+   foreground, as today.
+6. **Thumbnail fidelity:** missing shadows, possibly different rounded corners, protected content shown black.
+7. **CI cannot show animations or measure real-GPU cost.** Validating the feel needs the user's machine. A safe check
+   is a "preview" build that slides thumbnails of the current and next desktop **without switching**: it changes no
+   desktop state and could run on the user's PC.
+
+## 7. Questions only the user can answer
+
+1. Do all your desktops use the same wallpaper? If so, the incoming desktop can be fully live with nothing cached.
+2. Early or late commit? Early makes the incoming Chromium apps (browsers, Discord) play live but moves focus at the
+   start of the gesture. Late keeps focus until release but shows those apps frozen until the end.
+3. On your Mac: put a playing video in Chrome on Space 2, go to Space 1 and start swiping very slowly. Is the video
+   moving from the first moment, or does it start after a beat? (This tells whether macOS itself briefly shows stale
+   content.)
+4. Should the taskbar stay fixed (as macOS keeps the Dock) or slide with the desktop?
+5. How many monitors, at what refresh rates, and is HDR on?
+6. Mouse travel for one full desktop: closer to a short flick (~5 cm) or a full sweep (~10 cm)?
+7. Is it worth a separate spike (reverse-engineering the DComp shared-thumbnail signature) to get the cheaper
+   path A, or should the first version use path B only?
+
+## Sources
+
+- Apple: [Use Multi-Touch gestures on Mac](https://support.apple.com/en-us/102482)
+- [Apple Community: speed up desktop switching animation in macOS Tahoe](https://discussions.apple.com/thread/256195960)
+- [jorvik-software notes: When the Stars Align](https://jorvik-software.pages.dev/notes/2026/04/10/when-the-stars-align) and [Redux](https://jorvik-software.pages.dev/notes/2026/04/11/when-the-stars-align-redux)
+- [iss: Instant Space Switcher](https://github.com/joshuarli/iss); [Interspace](https://github.com/cnrad/interspace) (`Config.swift`, `TransitionMath.swift`, `TransitionController.swift`)
+- [SkyLightInternals gist](https://gist.github.com/hym3242/28c83569bf23b351eb015fc22d0333d0)
+- [Wikipedia: Quartz Compositor](https://en.wikipedia.org/wiki/Quartz_Compositor); [Eclectic Light: WindowServer](https://eclecticlight.co/2020/06/08/windowserver-display-compositor-and-input-event-router/)
+- [Chromium: Mac occlusion](https://www.chromium.org/developers/design-documents/mac-occlusion); [Chromium: Windows native window occlusion tracking](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_native_window_occlusion_tracking.md)
+- [OSXDaily: Reduce Motion on Mac](https://osxdaily.com/2018/12/17/how-reduce-motion-mac-disable-animations/)
+- Microsoft: [DWM thumbnail overview](https://learn.microsoft.com/en-us/windows/win32/dwm/thumbnail-ovw); [InjectSyntheticPointerInput](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-injectsyntheticpointerinput); [Raymond Chen on cloaking](https://devblogs.microsoft.com/oldnewthing/20200302-00/?p=103507)
+- Windhawk mods: [smooth-virtual-desktop-switching](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/smooth-virtual-desktop-switching.wh.cpp), [faster-virtual-desktop-switching](https://github.com/ramensoftware/windhawk-mods/blob/main/mods/faster-virtual-desktop-switching.wh.cpp), [PR #7915](https://github.com/ramensoftware/windhawk-mods/pull/7915)
+- [ADeltaX: DWM Thumbnails, but with IDCompositionVisual](https://blog.adeltax.com/dwm-thumbnails-but-with-idcompositionvisual/)
+- [wyndow: animation spike issue #2](https://github.com/fmgoliveira/wyndow/issues/2) and [PR #37](https://github.com/fmgoliveira/wyndow/pull/37)
+- [OBS forum: window capture with virtual desktops](https://obsproject.com/forum/threads/window-capture-on-windows-10-virtual-desktop.132275/)
+- CI runs (this research): [Experiment slide runs on `feature/slide-research`](https://github.com/MrPieGaming/WinGestures/actions/workflows/experiment-slide.yml), runs 49363513487 (thumbnails) and 49364570851 (DirectComposition)

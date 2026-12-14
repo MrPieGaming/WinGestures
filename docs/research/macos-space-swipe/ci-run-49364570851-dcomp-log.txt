@@ -1,0 +1,26 @@
+[    15 ms] Windows Windows Server 2025 Datacenter build 26100.33828
+[    16 ms] client-area animations: 0
+[    18 ms] screen \\.\DISPLAY1 {X=0,Y=0,Width=1024,Height=768} primary
+[    20 ms] DWM refresh 10000000/156250 Hz
+[    30 ms] desktops: 2
+[  7158 ms] C=131706 cloaked=0, D=131700 cloaked=2
+[  7678 ms] D3D11CreateDevice hr=0x00000000
+[  7679 ms] DCompositionCreateDevice3 hr=0x00000000
+[  7680 ms] CreateTargetForHwnd hr=0x00000000
+[  7680 ms] CreateVisual+SetRoot hr=0x00000000
+[  7681 ms] dwmapi ordinal 147 = 140703284145360
+[  7681 ms] DwmpCreateSharedThumbnailVisual(#0 D other desktop, flags 0, cloaked=2) hr=0x80070057 in 0.01 ms, visual=0
+[  7681 ms] DwmpCreateSharedThumbnailVisual(#1 C current, flags 0, cloaked=0) hr=0x00000000 in 0.07 ms, visual=2380740165704
+[  7682 ms]   AddVisual hr=0x00000000
+[  7682 ms] DwmpCreateSharedThumbnailVisual(#2 C current, flags 0, cloaked=0) hr=0x80070057 in 0.01 ms, visual=0
+[  7682 ms] DwmpCreateSharedThumbnailVisual(#3 D other desktop, flags 1, cloaked=2) hr=0x80070057 in 0.01 ms, visual=0
+[  7682 ms] DwmpCreateSharedThumbnailVisual(#4 D other desktop, flags 2, cloaked=2) hr=0x80070057 in 0.01 ms, visual=0
+[  7683 ms] Commit hr=0x00000000
+[  9580 ms] dcomp liveness #0 (D other desktop): changed 0.000, colours 16
+[  9586 ms] dcomp liveness #1 (C current): changed 0.844, colours 35
+[  9591 ms] dcomp liveness #2 (C current): changed 0.360, colours 121
+[  9592 ms] dcomp liveness #3 (D other desktop): changed 0.000, colours 12
+[  9594 ms] dcomp liveness #4 (D other desktop): changed 0.000, colours 11
+[ 11574 ms] dcomp move root 120 frames: SetOffsetX+Commit 33.0 us per frame; frame interval median 15.90 ms, p95 16.58 ms
+[ 12031 ms] after SetOffsetX(250): region 0..250 now background? changed 0.700
+[ 12035 ms] dcomp done
