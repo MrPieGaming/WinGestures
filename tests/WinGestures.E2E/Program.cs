@@ -300,7 +300,9 @@ namespace WinGestures.E2E
                 get
                 {
                     var cp = base.CreateParams;
-                    if (_widget) cp.ExStyle |= 0x80; // WS_EX_TOOLWINDOW, as desktop widgets use
+                    // A tool window without WS_EX_APPWINDOW (0x40000, which Windows Forms adds to show
+                    // it in the taskbar), like a Rainmeter skin: Windows assigns it to no desktop.
+                    if (_widget) cp.ExStyle = (cp.ExStyle | 0x80) & ~0x40000;
                     return cp;
                 }
             }
