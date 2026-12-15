@@ -37,6 +37,10 @@ jobs:
         run: |
           $exe = Resolve-Path 'src/WinGestures/bin/Release/net48/WinGestures.exe'
           "Built version: $((Get-Item $exe).VersionInfo.FileVersion)"
+          # Debug logging on, so the end-to-end test can read which step opened Task View.
+          $dir = Join-Path $env:APPDATA 'WinGestures'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Set-Content (Join-Path $dir 'settings.ini') "DirectSwitching=true`nDebugLogging=true`n" -NoNewline
           $p = Start-Process $exe -ArgumentList '--no-update-check' -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "WinGestures.exe exited early with code $($p.ExitCode)" }

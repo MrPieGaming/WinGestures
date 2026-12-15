@@ -35,11 +35,11 @@ A Windows tray app that gives a mouse's two thumb buttons Mac-style gestures (ma
 
 | Path | What |
 | --- | --- |
-| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` |
+| `src/WinGestures/Core/` | Pure logic, no Win32: `GestureEngine`, `SwipeRecognizer`, `ScrollModel`, `HookFilter`, `HeartbeatMonitor`, `GestureSettings` (ini format, `CurrentSettingsVersion`, migrations), `ReleaseInfo` (version parsing incl. pre-release), `DirectSwitchPolicy`, `TaskViewLaunch` (incl. `TaskViewOpenSequence`, `ForegroundWindow`) |
 | `src/WinGestures/Native/` | Win32: `MouseHook`, `InputSender`, `NativeMethods`, `VirtualDesktopApi` (undocumented Explorer interface + `TaskViewLauncher`) |
-| `src/WinGestures/App/` | `TrayApp` (menu, status line, balloons), `SettingsForm` (OK/Cancel/Apply with change tracking), `GestureService` (hook thread → queue → MTA worker thread), `Updater`, `SettingsStore`, `Logger`, `StartupManager`, `AppPaths`, `StartupOptions` |
-| `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (102 tests at 1.1.1) |
-| `tests/WinGestures.E2E/` | End-to-end test that drives the real exe with synthetic input. **CI only** (it switches desktops and presses keys) |
+| `src/WinGestures/App/` | `TrayApp` (menu, status line, balloons), `SettingsForm` (OK/Cancel/Apply with change tracking), `GestureService` (hook thread → queue → MTA worker thread), `TaskViewOpener` (Direct-mode Task View on its own STA thread), `Updater`, `SettingsStore`, `Logger`, `StartupManager`, `AppPaths`, `StartupOptions` |
+| `tests/WinGestures.Tests/` | xUnit tests for everything in `Core/` (114 tests at 1.1.2) |
+| `tests/WinGestures.E2E/` | End-to-end test that drives the real exe with synthetic input, including a foreground-lock test (types into its own window, then swipes up, at the default and at a 2147483647 ms lock timeout, and restores the timeout). **CI only** (it switches desktops and presses keys) |
 | `tools/make-icon.ps1` | Generates `Resources/WinGestures.ico` |
 | `docs/research/` | Research reports (on research branches, not on `main` unless merged deliberately) |
 
@@ -61,7 +61,7 @@ dotnet test tests/WinGestures.Tests/WinGestures.Tests.csproj -c Release --no-bui
 Runs on pushes to `main`, `feature/**`, tags `v*`, and PRs:
 
 1. Build (tag builds pass `-p:Version=<tag without v>`), then the unit tests.
-2. Start the exe and check that it stays running with the mouse hook installed.
+2. Write `settings.ini` with debug logging on (the E2E test reads which Task View step worked from the log), start the exe and check that it stays running with the mouse hook installed.
 3. E2E test with direct desktop switching **on**, then again with it **off** (shortcut-key path).
 4. SHA-256 file, upload artifact (`if: always()` so a failed E2E still leaves a Release build to try).
 5. On a `v*` tag: `gh release create` with `WinGestures.exe` and `WinGestures.exe.sha256`. A tag containing `-` is published as a **pre-release**.
@@ -99,7 +99,9 @@ Never claim a release is done until the workflow passed and the assets exist.
 
 - Settings: add a property to `GestureSettings` with a safe default, write and read it in the ini, and bump `CurrentSettingsVersion` when a migration is needed. Old files must still load, and unknown or removed keys are ignored (there are tests for this). Add it to `SettingsForm` so Apply tracking includes it.
 - Undocumented Windows interfaces (`VirtualDesktopApi`): only use interface IIDs with a verified vtable layout, check them at start-up against Windows' own record (registry), confirm each action took effect, guard native calls (`[HandleProcessCorruptedStateExceptions]`), and **always fall back** to the documented path (shortcut keys) with a one-time notification. Status shows in the tray menu.
-- The gesture worker is **MTA** (needed for the desktop COM API). Never `ShellExecute` shell namespace extensions (e.g. Task View `shell:::{…}`) on that thread: they need STA and can return success without opening UI. `TaskViewLauncher` runs `ShellExecute` of `TaskViewLaunch.ShellFolder` on a short-lived STA thread.
+- The gesture worker is **MTA** (needed for the desktop COM API). Never `ShellExecute` shell namespace extensions (e.g. Task View `shell:::{…}`) on that thread: they need STA and can return success without opening UI. `TaskViewOpener` runs the whole Task View sequence (launch, verify, retry, Win+Tab) on a short-lived STA thread, so the worker never waits; a real launch error is posted back to the worker queue.
+- `ShellExecute` success does not mean the UI appeared (foreground lock). Verify the visible result.
+- **Never inject keys to gain foreground rights** (Alt tricks etc.): under Parsec or Remote Desktop they go to the other PC. Use the tagged zero-movement mouse event (`InputSender.ZeroMove`).
 - Anything that can fail at runtime gets logged (errors always; gesture detail only with debug logging on).
 - UI colours: on/off states must differ by **brightness**, not only by hue (colour-blind friendly). The status dot: 3.5 px; on = lime `#39FF14` with a soft glow, off = grey `#969696`, no glow.
 - Pure logic goes in `Core/` with unit tests. E2E checks are added for new gesture behaviour where CI can observe it.
@@ -128,8 +130,17 @@ Linked sessions:
 - End with a report: the branch, the commit, what changed, what was tested, and open questions for the owner.
 - Update this file on their branch when their work changes anything in it. The master session reviews that edit along with the rest of the diff.
 
-## Open threads (as of 1.1.1, 2026-12-14)
+## Open threads (as of 1.1.2, 2026-12-15)
 
 - **macOS-style live desktop slide:** the research report is `docs/research/macos-space-swipe.md` on branch `claude/slide-research-0c55dc`. Its recommendation: a per-monitor overlay of live DWM thumbnails that follows the mouse 1:1, a real non-animated switch early under the overlay, and a spring on release. Waiting on the owner's answers to its 7 open questions before anything is built. The animated switch call (`SwitchDesktopWithAnimation`, slot 22) blocks the worker for about 0.45 s; fix that in whatever is built next.
-- **Direct-mode Task View stays (owner's decision).** The owner prefers the 1.1.1 direct swipe-up (`TaskViewLauncher`, no keys) and declined replacing it with Win+Tab. A rare case was reported where swipe up did nothing until Task View had been opened once from Parsec (Immersive Keyboard mode). The likely cause, still unconfirmed: Windows' foreground rules refuse to bring Task View to the front, yet `ShellExecute` still reports success, so nothing falls back. To confirm, check the debug log for `opened Task View directly` on a failed swipe. Any fix must keep the direct path, for example by checking that Task View actually opened before falling back to Win+Tab. Two earlier attempts were rejected and deleted at the owner's request: launching explorer.exe (too slow) and Win+Tab only (it dropped the direct path).
-- Leftover branches still on GitHub: `feature/desktop-api` (merged into 1.1.0), `feature/slide-research` (CI experiment), `claude/dot-tuning-6bf642` (merged), `claude/slide-research-0c55dc` (report). Delete them only with the owner's OK.
+- **Direct-mode Task View stays (owner's decision), verified with a no-keys retry since 1.1.2.** The owner tried the test build before release and it worked for them; Parsec wasn't confirmed separately. Cause of "swipe up does nothing": Windows' foreground lock. After the user types in a window, Explorer is refused the front, yet `ShellExecute` still reports success. On the owner's PC some program had set the live `ForegroundLockTimeout` to 2147483647 (registry still 200000), so the lock never expired; Parsec is suspected but unproven. The fix (`App/TaskViewOpener`, logic in `Core/TaskViewOpenSequence`): launch directly; wait up to 300 ms for Explorer to take the front; if not, send a tagged zero-movement `SendInput` mouse event and `AllowSetForegroundWindow(Explorer PID)`, then launch again; Win+Tab last. A refusal is transient: logged at Info, never marks the direct path failed. Still open: which program sets `ForegroundLockTimeout` to "never" (the log now reports it).
+- Leftover branches still on GitHub: `feature/desktop-api` (merged into 1.1.0), `feature/slide-research` (CI experiment), `claude/dot-tuning-6bf642` (merged), `claude/slide-research-0c55dc` (report), `feature/taskview-foreground` and `claude/taskview-foreground-01e737` (merged into 1.1.2). Delete them only with the owner's OK.
+
+## Verified Windows details
+
+- **Task View window (CI, windows-2025 / build 26100):** in front it is Explorer's `XamlExplorerHostIslandWindow` titled "Task View" (not `MultitaskingViewFrame`). It doesn't show up in `EnumWindows` with `IsWindowVisible`. When Explorer is allowed the front, its `ForegroundStaging` window comes first, 0 to 12 ms after `ShellExecute` returns, and Task View itself about 50 to 60 ms after. On the first open in a session, Task View took more than 300 ms, so verification must accept any Explorer window that takes the front, not only the Task View class.
+- **The Task View command toggles:** run while Task View is open, it closes it. So never run it again while Task View may still be opening; `TaskViewOpenSequence` doesn't verify or retry when Task View was already in front.
+- **Foreground lock reproduces in CI:** type into a window with `SendInput` (`KEYEVENTF_UNICODE`), then swipe up. The plain launch is refused with the default (200000 ms) and with 2147483647 ms. The runner's own live `ForegroundLockTimeout` is already 2147483647.
+- **The zero-movement event is what grants the right:** without it, `AllowSetForegroundWindow` fails with error 5 and the plain retry is refused (CI control runs). With it, the retry opened Task View with no keys every time. A low-level mouse hook in another process did not see the zero-movement event in CI.
+- `AllowSetForegroundWindow` failing beforehand does not predict a refusal: Explorer was often allowed the front while WinGestures was not. Don't use it as a probe.
+- Setting `ForegroundLockTimeout` at runtime (`SPI_SETFOREGROUNDLOCKTIMEOUT`, `fWinIni` 0) works from the foreground process. Only the E2E harness does this; the app only reads it.

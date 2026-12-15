@@ -319,58 +319,99 @@ namespace WinGestures.Native
     }
 
     /// <summary>
-    /// Opens Task View without keys via the shell folder behind the taskbar button.
-    /// ShellExecute of that folder must run on an STA thread (MSDN): the gesture worker is MTA
-    /// for the desktop COM API, so a short-lived STA thread does the launch.
+    /// Opens Task View without keys via the shell folder behind the taskbar button, and checks
+    /// that it came to the front. ShellExecute of that folder must run on an STA thread (MSDN):
+    /// the gesture worker is MTA for the desktop COM API, so callers use a short-lived STA thread.
     /// </summary>
     internal static class TaskViewLauncher
     {
-        public static bool TryOpen(out string problem)
+        /// <summary>ShellExecutes the Task View shell folder. Call on an STA thread.</summary>
+        public static bool Launch(out string problem)
         {
-            string threadProblem = null;
-            bool ok = false;
-            var done = new ManualResetEvent(false);
-            var thread = new Thread(() =>
+            try
             {
-                try
+                long code = NativeMethods.ShellExecute(
+                    IntPtr.Zero,
+                    "open",
+                    TaskViewLaunch.ShellFolder,
+                    null,
+                    null,
+                    NativeMethods.SW_SHOWNORMAL).ToInt64();
+                if (code > 32)
                 {
-                    long code = NativeMethods.ShellExecute(
-                        IntPtr.Zero,
-                        "open",
-                        TaskViewLaunch.ShellFolder,
-                        null,
-                        null,
-                        NativeMethods.SW_SHOWNORMAL).ToInt64();
-                    if (code > 32)
-                    {
-                        ok = true;
-                        threadProblem = null;
-                    }
-                    else
-                    {
-                        threadProblem = "the Task View command failed (code " + code + ")";
-                    }
+                    problem = null;
+                    return true;
                 }
-                catch (Exception ex)
-                {
-                    threadProblem = ex.GetType().Name + ": " + ex.Message;
-                }
-                finally
-                {
-                    done.Set();
-                }
-            });
-            thread.Name = "WinGestures Task View";
-            thread.IsBackground = true;
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            if (!done.WaitOne(5000))
-            {
-                problem = "opening Task View timed out";
+                problem = "the Task View command failed (code " + code + ")";
                 return false;
             }
-            problem = threadProblem;
-            return ok;
+            catch (Exception ex)
+            {
+                problem = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>The process ID of Explorer's shell (desktop) window; 0 if Explorer is not running.</summary>
+        public static uint ShellProcessId()
+        {
+            IntPtr shell = NativeMethods.GetShellWindow();
+            if (shell == IntPtr.Zero) return 0;
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(shell, out pid);
+            return pid;
+        }
+
+        /// <summary>The current foreground window, for <see cref="TaskViewLaunch.HasOpened"/>.</summary>
+        public static ForegroundWindow Foreground(uint shellPid)
+        {
+            IntPtr h = NativeMethods.GetForegroundWindow();
+            if (h == IntPtr.Zero) return new ForegroundWindow(0, null, false);
+            var sb = new System.Text.StringBuilder(256);
+            NativeMethods.GetClassName(h, sb, sb.Capacity);
+            uint pid;
+            NativeMethods.GetWindowThreadProcessId(h, out pid);
+            return new ForegroundWindow(h.ToInt64(), sb.ToString(), shellPid != 0 && pid == shellPid);
+        }
+
+        /// <summary>
+        /// Polls the foreground window until Explorer took the front for Task View or the time is up.
+        /// Returns the time it took, or -1 if Task View did not come to the front.
+        /// </summary>
+        public static int WaitUntilOpen(ForegroundWindow before, uint shellPid, int timeoutMs, out ForegroundWindow last)
+        {
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                last = Foreground(shellPid);
+                if (TaskViewLaunch.HasOpened(before, last)) return (int)clock.ElapsedMilliseconds;
+                if (clock.ElapsedMilliseconds >= timeoutMs) return -1;
+                Thread.Sleep(10);
+            }
+        }
+
+        /// <summary>
+        /// Gives WinGestures the right to change the foreground window without keys (a tagged
+        /// zero-movement mouse event makes it the process that sent the last input), then passes
+        /// that right on to Explorer, which shows Task View. Never changes any setting.
+        /// Proven in CI: without the zero-movement event AllowSetForegroundWindow fails with
+        /// access denied (5) and the retry is refused too; with it, the retry opens Task View.
+        /// </summary>
+        public static bool GrantForegroundToShell(uint shellPid, out string detail)
+        {
+            bool sent = InputSender.ZeroMove();
+            bool allowed = shellPid != 0 && NativeMethods.AllowSetForegroundWindow(shellPid);
+            int error = allowed ? 0 : Marshal.GetLastWin32Error();
+            detail = "zero-movement input " + (sent ? "sent" : "blocked")
+                + ", AllowSetForegroundWindow(Explorer " + shellPid + ") " + (allowed ? "ok" : "failed (error " + error + ")");
+            return allowed;
+        }
+
+        /// <summary>The live foreground lock timeout in milliseconds (read-only); null if it cannot be read.</summary>
+        public static uint? ForegroundLockTimeout()
+        {
+            uint value;
+            return NativeMethods.SystemParametersInfo(NativeMethods.SPI_GETFOREGROUNDLOCKTIMEOUT, 0, out value, 0) ? value : (uint?)null;
         }
     }
 }

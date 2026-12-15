@@ -16,6 +16,8 @@ namespace WinGestures.Native
         public const long TagMask = 0x7FFF0000;
         /// <summary>Tag on heartbeat moves.</summary>
         public const long HeartbeatTag = Tag | 1;
+        /// <summary>Tag on the zero-movement event that gives WinGestures foreground permission.</summary>
+        public const long ForegroundPermissionTag = Tag | 2;
 
         private static readonly int InputSize = Marshal.SizeOf(typeof(NativeMethods.INPUT));
 
@@ -54,6 +56,17 @@ namespace WinGestures.Native
         public static bool Heartbeat()
         {
             return Send(new[] { Mouse(NativeMethods.MOUSEEVENTF_MOVE, 0, 1, HeartbeatTag) });
+        }
+
+        /// <summary>
+        /// A mouse event with no movement, no buttons and no wheel, so WinGestures becomes the
+        /// process that sent the last input, which Windows lets change the foreground window. The
+        /// pointer does not move; our own hook passes it through untouched (it carries the tag).
+        /// No keys: in Parsec or Remote Desktop they would go to the other PC.
+        /// </summary>
+        public static bool ZeroMove()
+        {
+            return Send(new[] { Mouse(NativeMethods.MOUSEEVENTF_MOVE, 0, 0, ForegroundPermissionTag) });
         }
 
         public static bool TaskView()

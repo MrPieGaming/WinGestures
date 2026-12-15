@@ -100,7 +100,7 @@ The exe has to be in a folder you can write to for this to work. If it isn't, Wi
 Shortcut keys such as Win+Ctrl+Arrow and Win+Tab go to whichever app has the keyboard. Apps that capture the keyboard to forward it to another PC, such as **Parsec with Immersive keyboard mode** or Remote Desktop, would send them to that other PC. So WinGestures switches desktops and opens Task View without keys:
 
 - **Desktops**: through the same interface Windows uses for its own desktop switching, with the same slide animation as Win+Ctrl+Arrow (on Windows 11 24H2 and later; older versions switch without the animation). Focus moves to the new desktop exactly as with the keys, so typing doesn't keep going to Parsec after you swipe away.
-- **Task View**: through the shell command behind the taskbar's Task View button. (1.1.1 fixes swipe-up Task View when Direct desktop switching is on.)
+- **Task View**: through the shell command behind the taskbar's Task View button. (1.1.1 fixes swipe-up Task View when Direct desktop switching is on.) Since 1.1.2, WinGestures then checks that Task View really came to the front. Windows sometimes keeps the app you just typed in at the front and quietly refuses (see [Troubleshooting](#troubleshooting)); WinGestures then asks once more, this time passing Windows' permission to change the front window on to Explorer, still without any keys. Only if that fails too does it send Win+Tab.
 
 Microsoft doesn't document the desktop interface and changes it between Windows versions. WinGestures recognises Windows 10, Windows 11 22H2/23H2 and Windows 11 24H2 or later, checks it against Windows' own record at start-up, and confirms every switch. If any of that fails (an unknown Windows build, or Explorer misbehaving), it **falls back to the shortcut keys**, shows a notification once, and the tray menu line turns grey (hover over it for the reason). Everything still works then, just not while another app captures the keyboard. WinGestures tries again after sleep or unlocking, or when you turn the setting off and on.
 
@@ -132,6 +132,9 @@ You need more than one virtual desktop to switch (Win+Tab → New desktop). Swip
 **Swipes go to the remote PC in Parsec or Remote Desktop.**
 Check the tray menu: **Direct desktop switching** should have a lime-green dot. If it's grey, hover over it for the reason; to try again, turn **Switch desktops and open Task View directly** off and on in Settings. When it's grey, WinGestures uses shortcut keys, which an app that captures the keyboard receives instead of your PC.
 
+**Swipe up right after typing did nothing (fixed in 1.1.2).**
+After you type in a window, Windows keeps that window at the front for a while (its "foreground lock") and quietly stops other programs, including Explorer's Task View, from taking over. WinGestures notices when Task View doesn't appear within about 0.3 s and asks again with permission to take the front, which works without sending any keys; Win+Tab is only the last resort. Normally the lock lasts a few minutes at most, but some programs change Windows' timeout so that it never ends. If that happens, the log says *"Windows' foreground lock timeout is … ms"* at start-up or after a refused swipe. WinGestures never changes this setting itself; to find the program that does, note when the message first appears and what you had just started.
+
 **A gesture fires when I just wanted to click.**
 Raise **Swipe distance** (Back) or **Dead zone** (Forward).
 
@@ -154,7 +157,8 @@ Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%
 - Everything WinGestures injects is tagged, and the hook ignores its own input.
 - While a gesture is held, WinGestures sends itself a tagged 1-pixel "heartbeat" move twice a second, which its hook swallows. If the hook stops seeing heartbeats (lock screen, hook removed by Windows), the gesture is cancelled and the hook is reinstalled, so scrolling can never run away.
 - The hook is reinstalled after resume from sleep and after unlocking. Key combinations are sent as one atomic press-and-release batch, so no modifier key can stay down.
-- Desktop switches go through Explorer's `IVirtualDesktopManagerInternal` (called through its vtable, only for interface IDs whose layout is known, and verified against the registry's record of the current desktop); Task View through `shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}`. Failures fall back to the shortcut keys.
+- Desktop switches go through Explorer's `IVirtualDesktopManagerInternal` (called through its vtable, only for interface IDs whose layout is known, and verified against the registry's record of the current desktop); Task View through `shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}`, run on a short-lived STA thread so the gesture worker never waits. Failures fall back to the shortcut keys.
+- After the Task View command, WinGestures watches the foreground window for up to 300 ms. If Explorer didn't take the front (Windows' foreground lock refused it), it sends one tagged mouse event with no movement, which makes WinGestures the program that sent the last input and so allowed to change the front window, passes that right to Explorer with `AllowSetForegroundWindow`, and runs the command again. Win+Tab is the last resort. A refusal is temporary, so it never turns Direct mode off.
 - Per-monitor DPI aware (v2): positions are physical pixels and distances are scaled by the DPI of the monitor where the gesture starts.
 
 The gesture and scroll logic (`src/WinGestures/Core`) has no Win32 code and is covered by unit tests. The Win32 parts are in `src/WinGestures/Native`, the tray app in `src/WinGestures/App`.

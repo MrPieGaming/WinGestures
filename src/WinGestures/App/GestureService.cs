@@ -22,7 +22,7 @@ namespace WinGestures.App
         private const int ScrollTickMs = 8;
         private const int ActiveCheckMs = 100;
 
-        private enum EventKind { ButtonDown, ButtonUp, Move, HookCancel, CancelAll, CheckDirectSwitching }
+        private enum EventKind { ButtonDown, ButtonUp, Move, HookCancel, CancelAll, CheckDirectSwitching, TaskViewFailed }
 
         private struct QueuedEvent
         {
@@ -52,6 +52,7 @@ namespace WinGestures.App
         private readonly DirectSwitchPolicy _direct = new DirectSwitchPolicy();
         private readonly VirtualDesktopApi _desktopApi = new VirtualDesktopApi();
         private volatile DirectSwitchStatus _directStatus = new DirectSwitchStatus(DirectSwitchMode.Fallback, "not checked yet");
+        private readonly TaskViewOpener _taskViewOpener;
 
         /// <summary>
         /// Raised on the worker thread when the way desktops and Task View are sent changes.
@@ -66,6 +67,12 @@ namespace WinGestures.App
             _settings = settings.Clone().Normalize();
             _engine.Log = Logger.Debug;
             _hook = new MouseHook(OnHook, Logger.Info);
+            // A real failure of the direct Task View launch is handled on the worker thread.
+            _taskViewOpener = new TaskViewOpener(problem =>
+            {
+                _queue.Enqueue(new QueuedEvent { Kind = EventKind.TaskViewFailed, Reason = problem });
+                _signal.Set();
+            });
         }
 
         public bool IsHookInstalled { get { return _hook.IsInstalled; } }
@@ -84,6 +91,7 @@ namespace WinGestures.App
             };
             _worker.SetApartmentState(ApartmentState.MTA);
             _worker.Start();
+            TaskViewOpener.LogForegroundLockTimeout("at start-up");
             RecheckDirectSwitching();
             if (_settings.Enabled) EnableHook();
         }
@@ -309,6 +317,13 @@ namespace WinGestures.App
                 case EventKind.CheckDirectSwitching:
                     CheckDirectSwitching();
                     break;
+                case EventKind.TaskViewFailed:
+                    if (_direct.UseDirectTaskView)
+                    {
+                        _direct.TaskViewFailed(e.Reason);
+                        PublishDirectStatus();
+                    }
+                    break;
             }
         }
 
@@ -364,15 +379,10 @@ namespace WinGestures.App
         {
             if (_direct.UseDirectTaskView)
             {
-                string problem;
-                if (TaskViewLauncher.TryOpen(out problem))
-                {
-                    Logger.Debug("opened Task View directly");
-                    return true;
-                }
-                Logger.Info("opening Task View directly failed, falling back to Win+Tab: " + problem);
-                _direct.TaskViewFailed(problem);
-                PublishDirectStatus();
+                // Runs on its own thread (it waits to see Task View come to the front, and may
+                // retry or fall back to Win+Tab), so this thread never waits for it.
+                if (!_taskViewOpener.TryStart()) Logger.Debug("Task View is still being opened from the previous swipe; ignored");
+                return true;
             }
             return InputSender.TaskView();
         }

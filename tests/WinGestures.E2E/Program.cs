@@ -49,6 +49,7 @@ namespace WinGestures.E2E
                 ForwardScroll();
                 SwipeLeftThenRight();
                 SwipeUp();
+                if (_direct) SwipeUpAfterTyping();
             }
             finally
             {
@@ -177,7 +178,14 @@ namespace WinGestures.E2E
             string fg = WaitForTaskViewOrExplorerForeground();
             Check(fg != null, "Task View opened (foreground class: " + (fg ?? "no") + ")");
             Thread.Sleep(800);
-            Key(VK_ESCAPE); // close Task View
+
+            // Not asserted: what a second swipe up does while Task View is open.
+            Console.WriteLine("== (info) Hold Back, swipe up again while Task View is open");
+            Swipe(0, -20);
+            Thread.Sleep(800);
+            var again = Drain();
+            Console.WriteLine("   keys sent: " + again.Count(x => x.Keyboard) + "; Task View in front afterwards: " + (TaskViewInFront() != null ? "yes" : "no"));
+            if (TaskViewInFront() != null) Key(VK_ESCAPE); // close Task View
             Thread.Sleep(800);
 
             Console.WriteLine("== Hold Back, swipe down -> nothing, and no click");
@@ -191,6 +199,226 @@ namespace WinGestures.E2E
             Thread.Sleep(1200);
             KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, VK_F4);
             Thread.Sleep(1200);
+        }
+
+        // ---------------- foreground lock ----------------
+
+        private const uint SPI_GETFOREGROUNDLOCKTIMEOUT = 0x2000, SPI_SETFOREGROUNDLOCKTIMEOUT = 0x2001;
+
+        /// <summary>
+        /// Reproduces Windows' foreground lock: a test window has the keyboard and was just typed
+        /// in, so Windows refuses to let other programs (Explorer's Task View) take the front.
+        /// Swipe up must still open Task View. Run with Windows' default lock timeout and with the
+        /// timeout a program set to 2147483647 at runtime (as seen on the owner's PC); the original
+        /// value is restored afterwards.
+        /// </summary>
+        private static void SwipeUpAfterTyping()
+        {
+            uint original;
+            SystemParametersInfo(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, out original, 0);
+            Console.WriteLine("== Foreground lock: live ForegroundLockTimeout on this machine is " + original + " ms");
+            using (var window = TestWindow.Show())
+            {
+                try
+                {
+                    SwipeUpAfterTypingWith(window, 200000);
+                    SwipeUpAfterTypingWith(window, 2147483647);
+                }
+                finally
+                {
+                    window.ToFront();
+                    bool restored = SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, new IntPtr(original), 0);
+                    uint now;
+                    SystemParametersInfo(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, out now, 0);
+                    Check(restored && now == original, "ForegroundLockTimeout restored to " + original + " ms (now " + now + ")");
+                }
+            }
+        }
+
+        private static void SwipeUpAfterTypingWith(TestWindow window, uint timeout)
+        {
+            Console.WriteLine("== Type in a window, then hold Back and swipe up -> Task View (ForegroundLockTimeout " + timeout + " ms)");
+            Check(window.ToFront(), "the test window is in front (" + ForegroundDescription() + ")");
+            bool set = SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, new IntPtr(timeout), 0);
+            uint now;
+            SystemParametersInfo(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, out now, 0);
+            Check(set && now == timeout, "ForegroundLockTimeout set to " + timeout + " ms at runtime (now " + now + ")");
+
+            window.Clear();
+            TypeText("wingestures");
+            Thread.Sleep(300);
+            Check(window.Text == "wingestures", "typing reached the test window (\"" + window.Text + "\")");
+
+            long logStart = LogLength();
+            POINT anchor = Center();
+            Drain();
+            var clock = Stopwatch.StartNew();
+            Swipe(0, -20);
+            string fg = null;
+            long seenAfter = -1;
+            while (clock.ElapsedMilliseconds < 4000)
+            {
+                fg = TaskViewInFront();
+                if (fg != null) { seenAfter = clock.ElapsedMilliseconds; break; }
+                Thread.Sleep(20);
+            }
+            Thread.Sleep(300);
+            var e = Drain();
+            string log = LogSince(logStart);
+            Console.WriteLine("   WinGestures log:");
+            foreach (var line in log.Split('\n').Where(l => l.Trim().Length > 0)) Console.WriteLine("     " + line.TrimEnd());
+
+            string step = log.Contains("opened Task View directly after granting foreground permission") ? "the no-keys retry with foreground permission"
+                : log.Contains("opened Task View directly (") ? "the first direct launch"
+                : log.Contains("opened Task View with Win+Tab") ? "the Win+Tab fallback"
+                : "unknown";
+            Console.WriteLine("   opened by: " + step + "; Task View in front after " + seenAfter + " ms of the swipe start (" + (fg ?? "not seen") + ")");
+            Check(fg != null, "Task View opened after typing (ForegroundLockTimeout " + timeout + " ms)");
+            CheckNoKeys(e, "no shortcut keys were sent (opened without Win+Tab)");
+            Check(!e.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Back click");
+            POINT p;
+            GetCursorPos(out p);
+            Check(p.X == anchor.X && p.Y == anchor.Y, "the pointer did not move (" + p.X + "," + p.Y + ")");
+            if (timeout == 2147483647)
+                Check(log.Contains("foreground lock timeout is 2147483647 ms"), "WinGestures logged the abnormal foreground lock timeout");
+
+            Thread.Sleep(500);
+            if (TaskViewInFront() != null) Key(VK_ESCAPE); // close Task View
+            Thread.Sleep(800);
+        }
+
+        /// <summary>Types text with SendInput (Unicode characters, not tagged, like a keyboard).</summary>
+        private static void TypeText(string text)
+        {
+            foreach (char c in text)
+            {
+                var down = new INPUT { type = 1 };
+                down.u.ki.wScan = c;
+                down.u.ki.dwFlags = 4; // KEYEVENTF_UNICODE
+                var up = down;
+                up.u.ki.dwFlags = 4 | 2;
+                Send(down, up);
+                Thread.Sleep(15);
+            }
+        }
+
+        /// <summary>A Task View window of Explorer's in front: its class name; otherwise null.</summary>
+        private static string TaskViewInFront()
+        {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) return null;
+            string name = ClassOf(h);
+            if (name != "MultitaskingViewFrame" && name != "XamlExplorerHostIslandWindow") return null;
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            try
+            {
+                return Process.GetProcessById((int)pid).ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase) ? name + " \"" + TitleOf(h) + "\"" : null;
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        private static string ForegroundDescription()
+        {
+            IntPtr h = GetForegroundWindow();
+            if (h == IntPtr.Zero) return "none";
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            string proc = "?";
+            try { proc = Process.GetProcessById((int)pid).ProcessName; } catch (ArgumentException) { }
+            return ClassOf(h) + " \"" + TitleOf(h) + "\" of " + proc;
+        }
+
+        private static string ClassOf(IntPtr h)
+        {
+            var sb = new System.Text.StringBuilder(256);
+            GetClassName(h, sb, 256);
+            return sb.ToString();
+        }
+
+        private static string TitleOf(IntPtr h)
+        {
+            var sb = new System.Text.StringBuilder(256);
+            GetWindowText(h, sb, 256);
+            return sb.ToString();
+        }
+
+        private static string LogPath
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinGestures", "logs", "WinGestures.log"); }
+        }
+
+        private static long LogLength()
+        {
+            try { return new FileInfo(LogPath).Length; } catch (IOException) { return 0; }
+        }
+
+        private static string LogSince(long offset)
+        {
+            try
+            {
+                using (var f = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (offset > f.Length) offset = 0;
+                    f.Seek(offset, SeekOrigin.Begin);
+                    using (var r = new StreamReader(f)) return r.ReadToEnd();
+                }
+            }
+            catch (IOException ex)
+            {
+                return "(could not read the log: " + ex.Message + ")";
+            }
+        }
+
+        /// <summary>A plain window with a text box, on its own UI thread, for the foreground-lock test.</summary>
+        private sealed class TestWindow : IDisposable
+        {
+            private System.Windows.Forms.Form _form;
+            private System.Windows.Forms.TextBox _box;
+
+            public static TestWindow Show()
+            {
+                var w = new TestWindow();
+                var ready = new ManualResetEvent(false);
+                var t = new Thread(() =>
+                {
+                    w._form = new System.Windows.Forms.Form { Text = "WinGestures E2E typing window", Width = 500, Height = 200, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Left = 40, Top = 40 };
+                    w._box = new System.Windows.Forms.TextBox { Dock = System.Windows.Forms.DockStyle.Top };
+                    w._form.Controls.Add(w._box);
+                    w._form.Shown += (s, e) => ready.Set();
+                    System.Windows.Forms.Application.Run(w._form);
+                }) { IsBackground = true };
+                t.SetApartmentState(ApartmentState.STA);
+                t.Start();
+                ready.WaitOne(5000);
+                return w;
+            }
+
+            public string Text { get { return (string)_form.Invoke(new Func<string>(() => _box.Text)); } }
+
+            public void Clear() { _form.Invoke(new Action(() => _box.Clear())); }
+
+            /// <summary>Brings the window to the front with the keyboard in its text box.</summary>
+            public bool ToFront()
+            {
+                IntPtr handle = (IntPtr)_form.Invoke(new Func<IntPtr>(() => _form.Handle));
+                for (int i = 0; i < 20 && GetForegroundWindow() != handle; i++)
+                {
+                    _form.Invoke(new Action(() => { _form.Activate(); _box.Focus(); }));
+                    SetForegroundWindow(handle);
+                    Thread.Sleep(100);
+                }
+                _form.Invoke(new Action(() => _box.Focus()));
+                return GetForegroundWindow() == handle;
+            }
+
+            public void Dispose()
+            {
+                try { _form.Invoke(new Action(() => _form.Close())); } catch (Exception) { }
+            }
         }
 
         private static void CheckNoKeys(List<Seen> e, string what)
@@ -478,5 +706,12 @@ namespace WinGestures.E2E
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+        private delegate bool EnumWindowsProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc proc, IntPtr l);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool SystemParametersInfo(uint action, uint param, out uint value, uint winIni);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint winIni);
     }
 }
