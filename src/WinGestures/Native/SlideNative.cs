@@ -184,6 +184,9 @@ namespace WinGestures.Native
         /// <summary>DPI_AWARENESS_PER_MONITOR_AWARE: the window draws at its monitor's DPI.</summary>
         public const int DPI_AWARENESS_PER_MONITOR_AWARE = 2;
 
+        /// <summary>What IVirtualDesktopManager.GetWindowDesktopId returns for a window on no particular desktop.</summary>
+        public const int TYPE_E_ELEMENTNOTFOUND = unchecked((int)0x8002802B);
+
         /// <summary>True unless the window is known to be DPI unaware or system aware (and so scaled by Windows).</summary>
         public static bool IsPerMonitorAware(IntPtr hwnd)
         {

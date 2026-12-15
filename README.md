@@ -117,7 +117,7 @@ Scrolling and Back/Forward clicks are unaffected: like your real scroll wheel an
 - **Where there is no desktop**, it stretches a little and springs back.
 - **Up** still opens Task View, and a plain press is still a Back click.
 
-Apps on both desktops keep playing during the slide, including videos, games and live wallpapers such as Wallpaper Engine. The slide shows them through live window previews from Windows. Windows really switches desktops halfway through the slide, so focus moves to the new desktop at that point. Chrome, Edge and apps built on them (Discord, VS Code, Spotify) pause drawing while their desktop isn't shown, so they look frozen on the smaller part of the screen until the switch. Window shadows don't show during the slide, and every desktop shows the current desktop's wallpaper.
+Apps on both desktops keep playing during the slide, including videos, games and live wallpapers such as Wallpaper Engine. The slide shows them through live window previews from Windows. Windows really switches desktops halfway through the slide, so focus moves to the new desktop at that point. Chrome, Edge and apps built on them (Discord, VS Code, Spotify) pause drawing while their desktop isn't shown, so they look frozen on the smaller part of the screen until the switch. Desktop widgets such as Rainmeter skins, which Windows shows on every desktop, slide in with the new desktop as well. Window shadows don't show during the slide, and every desktop shows the current desktop's wallpaper.
 
 If the slide can't be shown (direct switching unavailable, for example), the swipe switches desktops as before.
 

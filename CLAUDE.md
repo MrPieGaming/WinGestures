@@ -136,12 +136,13 @@ Linked sessions:
   - Commit: past 50%, or a flick of at least 0.5 desktops/s that has moved the Swipe distance.
   - The real switch is made under the overlay, without animation, at 55% of the slide (back at 45%), done by the worker.
   - **DWM thumbnail quirk (measured on the owner's PC):** `rcSource` is in the window's own pixels from its `GetWindowRect` top-left, invisible borders included. `DwmQueryThumbnailSourceSize` is not a scale: it omits invisible borders, and for `Progman` spanning two 2560 px monitors it reports 2560×1440 for a 5120 px window. Scaling by it stretched the wallpaper 2× in 1.2.0-beta.2. Only non-per-monitor-aware windows get scaled (`ThumbnailScale`; that case is not verified on hardware). CI has one monitor and cannot show this.
+  - **Windows on every desktop:** `GetWindowDesktopId` fails with `TYPE_E_ELEMENTNOTFOUND` (0x8002802B) for windows Windows assigns to no desktop (measured: Rainmeter skins, the taskbars, helper windows). They slide with both desktops, like the wallpaper. In beta.3 they slid out only, so the owner's widgets vanished until the slide ended. The E2E has a green tool window for this.
+  - The overlay is inserted below the lowest *topmost* taskbar only: Explorer drops a taskbar among ordinary windows when a full-screen app is on its monitor, and inserting there would hide the windows above it.
 
   Known limits:
   - Chromium windows freeze on the hidden side (owner rejected the policy and flag workarounds).
   - No window shadows.
   - Every desktop shows the current wallpaper (Progman thumbnail).
-  - Windows pinned to all desktops slide out with the current desktop.
   - The Windows "animations off" setting is not honoured yet.
 
   CI E2E checks the overlay and a mid-slide screenshot (artifact `e2e-screenshots`). Feel and constants (gap 5.7%, flick 0.5 desktops/s, commit at 50%) still need the owner's tuning. The one-shot path still uses `SwitchDesktopWithAnimation` (slot 22), which blocks the worker for about 0.45 s.

@@ -427,13 +427,18 @@ namespace WinGestures.App
             return list;
         }
 
-        /// <summary>The overlay goes just below the lowest taskbar, so the taskbars stay on top, fixed and live.</summary>
+        /// <summary>
+        /// The overlay goes just below the lowest topmost taskbar, so the taskbars stay on top,
+        /// fixed and live. A taskbar Windows has moved down among ordinary windows (it does this
+        /// when a full-screen app is on its monitor) is ignored: inserting the overlay there would
+        /// leave the windows above that taskbar out of the slide, and they would vanish under it.
+        /// </summary>
         private static IntPtr LowestTaskbar()
         {
             IntPtr lowest = IntPtr.Zero;
             EnumWindows((h, l) =>
             {
-                if (IsWindowVisible(h))
+                if (IsWindowVisible(h) && (GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0)
                 {
                     string cls = ClassName(h);
                     if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") lowest = h;
@@ -456,8 +461,9 @@ namespace WinGestures.App
 
         /// <summary>
         /// Visible windows, top to bottom: those of the current desktop below the overlay (Out),
-        /// those of the target desktop (In, cloaked by Windows), and the wallpaper and icons (Both,
-        /// so desktops with the same wallpaper look right, including live wallpapers).
+        /// those of the target desktop (In, cloaked by Windows), and those on every desktop (Both):
+        /// the wallpaper and icons, so live wallpapers look right, and windows Windows assigns to no
+        /// desktop, such as Rainmeter widgets, so they do not vanish from the incoming desktop.
         /// </summary>
         private List<SourceWindow> CollectWindows(SlideSession s, IntPtr insertAfter)
         {
@@ -481,7 +487,7 @@ namespace WinGestures.App
                 if (cloaked == 0)
                 {
                     if (!belowOverlay) return true; // above the overlay: stays on screen as it is
-                    layer = desktop ? SourceLayer.Both : SourceLayer.Out;
+                    layer = desktop || OnEveryDesktop(h) ? SourceLayer.Both : SourceLayer.Out;
                 }
                 else if (s.HasTarget && !desktop && (cloaked & DWM_CLOAKED_SHELL) != 0 && IsOnDesktop(h, s.TargetId))
                 {
@@ -503,6 +509,28 @@ namespace WinGestures.App
                 return true;
             }, IntPtr.Zero);
             return list;
+        }
+
+        /// <summary>
+        /// True for a window Windows shows on every desktop: it belongs to none (Rainmeter widgets,
+        /// other desktop gadgets) or is pinned. Measured: GetWindowDesktopId fails with
+        /// TYPE_E_ELEMENTNOTFOUND for such windows, or returns an empty id.
+        /// </summary>
+        private bool OnEveryDesktop(IntPtr hwnd)
+        {
+            try
+            {
+                if (_desktops == null)
+                    _desktops = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(ClsidVirtualDesktopManager, true));
+                Guid id;
+                int hr = _desktops.GetWindowDesktopId(hwnd, out id);
+                return hr == TYPE_E_ELEMENTNOTFOUND || (hr == 0 && id == Guid.Empty);
+            }
+            catch (Exception ex)
+            {
+                Logger.Debug("could not read a window's desktop: " + ex.Message);
+                return false;
+            }
         }
 
         private bool IsOnDesktop(IntPtr hwnd, Guid desktop)

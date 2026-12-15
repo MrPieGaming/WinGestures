@@ -136,6 +136,8 @@ namespace WinGestures.E2E
             // Win+Ctrl+Left comes back. These are this program's own keys, not WinGestures'.
             // Each desktop gets a coloured window, so a screenshot of the slide shows both.
             ShowColourWindow("WGE2E orange", Color.FromArgb(255, 140, 0), new Rectangle(100, 100, 500, 300), false);
+            // A desktop widget, like a Rainmeter skin: a tool window Windows shows on every desktop.
+            ShowColourWindow("WGE2E green widget", Green, new Rectangle(150, 500, 100, 60), false, true);
             KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, VK_D);
             Thread.Sleep(1500);
             ShowColourWindow("WGE2E blue", Color.FromArgb(0, 90, 255), new Rectangle(0, 0, 800, 600), true);
@@ -148,6 +150,7 @@ namespace WinGestures.E2E
             if (_direct)
             {
                 RaiseColourWindow("WGE2E orange"); // the desktop switches above let the runner's terminal cover it
+                RaiseColourWindow("WGE2E green widget");
                 ShortSlide(start);
             }
 
@@ -209,7 +212,7 @@ namespace WinGestures.E2E
             Thread.Sleep(500);
         }
 
-        private static readonly Color Orange = Color.FromArgb(255, 140, 0), Blue = Color.FromArgb(0, 90, 255);
+        private static readonly Color Orange = Color.FromArgb(255, 140, 0), Blue = Color.FromArgb(0, 90, 255), Green = Color.FromArgb(0, 200, 60);
 
         private static void CheckSlideScreenshot()
         {
@@ -234,6 +237,9 @@ namespace WinGestures.E2E
                 Check(Near(shot.GetPixel(60, 250), Orange), "the current desktop's window slid left (orange at x=60: " + shot.GetPixel(60, 250) + ")");
                 Check(!Near(shot.GetPixel(570, 250), Orange), "...and is no longer where it was (x=570: " + shot.GetPixel(570, 250) + ")");
                 Check(Near(shot.GetPixel(w - 12, h / 3), Blue), "the next desktop's window slides in from the right (blue at the right edge: " + shot.GetPixel(w - 12, h / 3) + ")");
+                // The widget (x 150-250, y 500-560) is on every desktop, so the incoming desktop
+                // brings it too, about three quarters of a screen to the right of where it is.
+                Check(Near(shot.GetPixel(w - 24, 530), Green), "a widget on every desktop slides in with the next desktop (green at x=" + (w - 24) + ": " + shot.GetPixel(w - 24, 530) + ")");
             }
         }
 
@@ -245,12 +251,12 @@ namespace WinGestures.E2E
         private static readonly List<Form> ColourWindows = new List<Form>();
 
         /// <summary>Shows a plain coloured window on the current desktop, on its own UI thread.</summary>
-        private static void ShowColourWindow(string title, Color colour, Rectangle bounds, bool maximized)
+        private static void ShowColourWindow(string title, Color colour, Rectangle bounds, bool maximized, bool widget = false)
         {
             var shown = new ManualResetEvent(false);
             var t = new Thread(() =>
             {
-                var f = new Form
+                var f = new ColourForm(widget)
                 {
                     Text = title,
                     BackColor = colour,
@@ -272,6 +278,27 @@ namespace WinGestures.E2E
             t.Start();
             shown.WaitOne(5000);
             Thread.Sleep(500);
+        }
+
+        private sealed class ColourForm : Form
+        {
+            private readonly bool _widget;
+
+            public ColourForm(bool widget)
+            {
+                _widget = widget;
+                if (widget) FormBorderStyle = FormBorderStyle.None;
+            }
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    if (_widget) cp.ExStyle |= 0x80; // WS_EX_TOOLWINDOW, as desktop widgets use
+                    return cp;
+                }
+            }
         }
 
         /// <summary>Puts a colour window back above the runner's own windows, without making it topmost.</summary>
