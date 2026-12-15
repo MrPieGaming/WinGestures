@@ -369,7 +369,8 @@ namespace WinGestures.App
                 int thumbs = 0;
                 foreach (var layer in _monitors) thumbs += layer.ThumbnailCount;
                 Logger.Debug("slide " + (s.Direction > 0 ? "right" : "left") + (s.HasTarget ? "" : " (no desktop there)") + ": "
-                    + windows.Count + " windows, " + thumbs + " thumbnails on " + _monitors.Count + " monitor(s), "
+                    + windows.Count + " windows (" + windows.FindAll(x => x.Layer == SourceLayer.Both).Count + " on every desktop), "
+                    + thumbs + " thumbnails on " + _monitors.Count + " monitor(s), "
                     + (1 / _frameLead).ToString("0") + " Hz, set up in " + clock.Elapsed.TotalMilliseconds.ToString("0.0") + " ms");
             }
             problem = null;

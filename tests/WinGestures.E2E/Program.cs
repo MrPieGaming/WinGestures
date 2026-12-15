@@ -151,6 +151,7 @@ namespace WinGestures.E2E
             {
                 RaiseColourWindow("WGE2E orange"); // the desktop switches above let the runner's terminal cover it
                 RaiseColourWindow("WGE2E green widget");
+                Console.WriteLine("   widget's desktop: " + WindowDesktop("WGE2E green widget"));
                 ShortSlide(start);
             }
 
@@ -238,8 +239,12 @@ namespace WinGestures.E2E
                 Check(!Near(shot.GetPixel(570, 250), Orange), "...and is no longer where it was (x=570: " + shot.GetPixel(570, 250) + ")");
                 Check(Near(shot.GetPixel(w - 12, h / 3), Blue), "the next desktop's window slides in from the right (blue at the right edge: " + shot.GetPixel(w - 12, h / 3) + ")");
                 // The widget (x 150-250, y 500-560) is on every desktop, so the incoming desktop
-                // brings it too, about three quarters of a screen to the right of where it is.
-                Check(Near(shot.GetPixel(w - 24, 530), Green), "a widget on every desktop slides in with the next desktop (green at x=" + (w - 24) + ": " + shot.GetPixel(w - 24, 530) + ")");
+                // brings it too, over the blue window, somewhere right of the middle (how far
+                // depends on the pointer acceleration applied to the test's moves).
+                int greenAt = -1;
+                for (int x = w / 2; x < w && greenAt < 0; x += 2)
+                    if (Near(shot.GetPixel(x, 530), Green)) greenAt = x;
+                Check(greenAt >= 0, "a widget on every desktop slides in with the next desktop (green on the right half at y=530" + (greenAt >= 0 ? ", from x=" + greenAt : "") + ")");
             }
         }
 
@@ -315,6 +320,32 @@ namespace WinGestures.E2E
             }));
             Thread.Sleep(500);
         }
+
+        [ComImport, Guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IVirtualDesktopManager
+        {
+            [PreserveSig] int IsWindowOnCurrentVirtualDesktop(IntPtr hwnd, out int onCurrent);
+            [PreserveSig] int GetWindowDesktopId(IntPtr hwnd, out Guid id);
+        }
+
+        /// <summary>What Windows says about a window's desktop, for the log.</summary>
+        private static string WindowDesktop(string title)
+        {
+            try
+            {
+                IntPtr h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, null, title);
+                var m = (IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")));
+                Guid id;
+                int hr = m.GetWindowDesktopId(h, out id);
+                return "hr 0x" + hr.ToString("X8") + ", id " + id + ", ex style 0x" + GetWindowLong(h, -20).ToString("X");
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
 
         private static bool OverlayVisible()
         {
