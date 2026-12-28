@@ -28,6 +28,7 @@ namespace WinGestures.App
         {
             public EventKind Kind;
             public GestureButton Button;
+            public ushort HoldId;
             public int X, Y;
             public bool Blocked; // the hook swallowed the event
             public string Reason;
@@ -47,6 +48,7 @@ namespace WinGestures.App
         private long _heartbeatsSeen;
         private bool _highResTimer;
         private int _pointerX, _pointerY; // where the pointer really is during a gesture
+        private ushort _workerHoldId; // from the queued down, not the hook's possibly newer hold
 
         // Direct desktop switching and Task View (worker thread only, apart from the status).
         private readonly DirectSwitchPolicy _direct = new DirectSwitchPolicy();
@@ -188,6 +190,10 @@ namespace WinGestures.App
                 case NativeMethods.WM_MOUSEMOVE:
                     kind = MouseEventKind.Move;
                     break;
+                case NativeMethods.WM_MOUSEWHEEL:
+                case NativeMethods.WM_MOUSEHWHEEL:
+                    kind = MouseEventKind.Wheel;
+                    break;
                 case NativeMethods.WM_XBUTTONDOWN:
                 case NativeMethods.WM_XBUTTONUP:
                     kind = message == NativeMethods.WM_XBUTTONDOWN ? MouseEventKind.XButtonDown : MouseEventKind.XButtonUp;
@@ -205,7 +211,8 @@ namespace WinGestures.App
             }
 
             bool own = (data.flags & NativeMethods.LLMHF_INJECTED) != 0 && InputSender.IsOwnTag(data.dwExtraInfo);
-            var decision = _filter.Decide(kind, button, own, own && InputSender.IsHeartbeat(data.dwExtraInfo));
+            var decision = _filter.Decide(kind, button, own, own && InputSender.IsHeartbeat(data.dwExtraInfo),
+                own && kind == MouseEventKind.Wheel ? InputSender.WheelHoldId(data.dwExtraInfo) : (ushort)0);
 
             switch (decision.Notify)
             {
@@ -219,7 +226,12 @@ namespace WinGestures.App
                         : decision.Notify == HookNotify.ButtonUp ? EventKind.ButtonUp
                         : decision.Notify == HookNotify.Move ? EventKind.Move
                         : EventKind.HookCancel;
-                    _queue.Enqueue(new QueuedEvent { Kind = k, Button = button, X = data.pt.X, Y = data.pt.Y, Blocked = decision.Swallow });
+                    _queue.Enqueue(new QueuedEvent
+                    {
+                        Kind = k, Button = button, X = data.pt.X, Y = data.pt.Y, Blocked = decision.Swallow,
+                        HoldId = decision.HoldId,
+                        Reason = kind == MouseEventKind.Wheel ? "wheel took over drag scrolling" : null,
+                    });
                     _signal.Set();
                     break;
             }
@@ -261,7 +273,8 @@ namespace WinGestures.App
                     {
                         // Wheel output at a steady ~125 Hz, however fast mouse events arrive.
                         int delta = _engine.Tick();
-                        if (delta != 0 && !InputSender.Wheel(ScrollModel.SplitIntoEvents(delta))) Logger.Debug("wheel input was blocked");
+                        if (delta != 0 && !InputSender.Wheel(ScrollModel.SplitIntoEvents(delta), _workerHoldId))
+                            Logger.Debug("wheel input was blocked");
                         lastTick = now;
                     }
                     SetHighResTimer(_engine.State == GestureState.Scrolling);
@@ -288,6 +301,7 @@ namespace WinGestures.App
             switch (e.Kind)
             {
                 case EventKind.ButtonDown:
+                    _workerHoldId = e.HoldId;
                     _pointerX = e.X;
                     _pointerY = e.Y;
                     _engine.ButtonDown(e.Button, _settings, DpiScaleAt(e.X, e.Y), actions);
@@ -308,7 +322,7 @@ namespace WinGestures.App
                     _engine.ButtonUp(e.Button, actions);
                     break;
                 case EventKind.HookCancel:
-                    _engine.Cancel("another mouse button was pressed");
+                    _engine.Cancel(e.Reason ?? "another mouse button was pressed");
                     break;
                 case EventKind.CancelAll:
                     _engine.Cancel(e.Reason ?? "cancelled");

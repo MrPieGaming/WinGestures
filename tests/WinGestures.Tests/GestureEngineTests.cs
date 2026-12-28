@@ -69,6 +69,34 @@ namespace WinGestures.Tests
             Assert.Empty(_out);
         }
 
+        [Theory]
+        [InlineData(false, false, GestureActionKind.DesktopRight, -1)]
+        [InlineData(true,  false, GestureActionKind.DesktopLeft,  -1)]
+        [InlineData(false, true,  GestureActionKind.DesktopRight, 1)]
+        [InlineData(true,  true,  GestureActionKind.DesktopLeft,  1)]
+        public void DirectionSettingsAreIndependent(bool desktop, bool scroll, GestureActionKind leftSwipe, int downSign)
+        {
+            _settings.InvertDesktopDirection = desktop;
+            _settings.InvertScroll = scroll;
+            var saved = GestureSettings.FromText(_settings.ToText());
+
+            _engine.ButtonDown(GestureButton.Back, saved, 1.0, _out);
+            _engine.Move(-100, 30, _out);
+            Assert.Equal(0, _engine.Tick());
+            _engine.ButtonUp(GestureButton.Back, _out);
+            Assert.Equal(leftSwipe, Assert.Single(_out).Kind);
+            _out.Clear();
+
+            _engine.ButtonDown(GestureButton.Forward, saved, 1.0, _out);
+            _engine.Move(-100, 80, _out);
+            Assert.Equal(downSign, System.Math.Sign(_engine.Tick()));
+            _engine.Move(100, -80, _out);
+            Assert.Equal(-downSign, System.Math.Sign(_engine.Tick()));
+            _engine.ButtonUp(GestureButton.Forward, _out);
+            Assert.Equal(0, _engine.Tick());
+            Assert.Empty(_out);
+        }
+
         [Fact]
         public void ForwardScrollProducesWheelAndNoClick()
         {

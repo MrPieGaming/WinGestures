@@ -1,4 +1,5 @@
 using WinGestures.Core;
+using WinGestures.Native;
 using Xunit;
 
 namespace WinGestures.Tests
@@ -10,6 +11,13 @@ namespace WinGestures.Tests
         private HookDecision D(MouseEventKind k, GestureButton b = GestureButton.None)
         {
             return _f.Decide(k, b, false, false);
+        }
+
+        private HookDecision DragWheel(HookDecision down)
+        {
+            var tag = new System.IntPtr(InputSender.WheelTag(down.HoldId));
+            return _f.Decide(MouseEventKind.Wheel, GestureButton.None, InputSender.IsOwnTag(tag),
+                InputSender.IsHeartbeat(tag), InputSender.WheelHoldId(tag));
         }
 
         [Fact]
@@ -33,12 +41,81 @@ namespace WinGestures.Tests
             Assert.False(move.Swallow);                  // the pointer moves freely...
             Assert.Equal(HookNotify.Move, move.Notify);  // ...but the worker still sees it
 
-            Assert.False(D(MouseEventKind.Other).Swallow); // wheel etc. untouched
+            Assert.False(D(MouseEventKind.Other).Swallow);
 
             var up = D(MouseEventKind.XButtonUp, GestureButton.Forward);
             Assert.True(up.Swallow);
             Assert.Equal(HookNotify.ButtonUp, up.Notify);
             Assert.Equal(HookNotify.None, D(MouseEventKind.Move).Notify);
+        }
+
+        [Fact]
+        public void WheelTakesOverFromForwardWithoutBlockingNormalScrolling()
+        {
+            Assert.Equal(HookDecision.PassThrough, D(MouseEventKind.Wheel));
+            var down = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+            Assert.Equal(HookDecision.PassThrough, DragWheel(down));
+            Assert.Equal(HookNotify.Move, D(MouseEventKind.Move).Notify);
+
+            // The Forward release may have been lost. Don't mix more drag deltas into the wheel.
+            var wheel = D(MouseEventKind.Wheel);
+            Assert.False(wheel.Swallow);
+            Assert.Equal(HookNotify.Cancel, wheel.Notify);
+            Assert.Equal(HookDecision.PassThrough, D(MouseEventKind.Move));
+            Assert.Equal(HookDecision.PassThrough, D(MouseEventKind.Wheel));
+            Assert.True(D(MouseEventKind.XButtonUp, GestureButton.Forward).Swallow);
+            Assert.Equal(HookNotify.ButtonDown, D(MouseEventKind.XButtonDown, GestureButton.Forward).Notify);
+            Assert.Equal(HookNotify.Move, D(MouseEventKind.Move).Notify);
+        }
+
+        [Fact]
+        public void WheelDoesNotInterruptBack()
+        {
+            D(MouseEventKind.XButtonDown, GestureButton.Back);
+            Assert.Equal(HookDecision.PassThrough, D(MouseEventKind.Wheel));
+            Assert.True(_f.PointerFrozen);
+            Assert.Equal(GestureButton.Back, _f.Active);
+        }
+
+        [Fact]
+        public void RapidForwardRepressRejectsWheelFromCancelledHold()
+        {
+            var first = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+            Assert.Equal(HookDecision.PassThrough, DragWheel(first));
+            Assert.Equal(HookNotify.Cancel, D(MouseEventKind.Wheel).Notify);
+            var second = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+
+            Assert.True(DragWheel(first).Swallow);
+            Assert.Equal(HookDecision.PassThrough, DragWheel(second));
+            Assert.False(D(MouseEventKind.Wheel).Swallow);
+        }
+
+        [Fact]
+        public void LateDragWheelCannotLeakPastReleaseOrCancellation()
+        {
+            var first = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+            D(MouseEventKind.XButtonUp, GestureButton.Forward);
+            Assert.True(DragWheel(first).Swallow);
+            var second = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+            Assert.True(DragWheel(first).Swallow);
+            D(MouseEventKind.Wheel);
+            Assert.True(DragWheel(second).Swallow);
+            D(MouseEventKind.XButtonDown, GestureButton.Back);
+            Assert.True(DragWheel(second).Swallow);
+        }
+
+        [Fact]
+        public void ForwardHoldIdWrapsWithoutReusingReservedTags()
+        {
+            var last = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+            for (int id = last.HoldId; id < ushort.MaxValue; id++)
+                last = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+            Assert.Equal(ushort.MaxValue, last.HoldId);
+
+            var next = D(MouseEventKind.XButtonDown, GestureButton.Forward);
+            Assert.Equal((ushort)3, next.HoldId); // 0 = ordinary input, 1 = heartbeat, 2 = zero move
+            Assert.True(DragWheel(last).Swallow);
+            Assert.Equal(HookDecision.PassThrough, DragWheel(next));
         }
 
         [Fact]

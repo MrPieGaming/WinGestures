@@ -37,7 +37,7 @@ namespace WinGestures.E2E
         private static int _failures;
         private static bool _direct; // WinGestures switches desktops / opens Task View without keys
 
-        private static int Main()
+        private static int Main(string[] args)
         {
             SetProcessDPIAware();
             var hookThread = StartHooks();
@@ -47,9 +47,10 @@ namespace WinGestures.E2E
                 BackClick();
                 ForwardClick();
                 ForwardScroll();
-                SwipeLeftThenRight();
+                SwitchDesktops(args.Contains("--invert-desktop"));
                 SwipeUp();
                 if (_direct) SwipeUpAfterTyping();
+                WheelTakesOver();
             }
             finally
             {
@@ -125,7 +126,42 @@ namespace WinGestures.E2E
             Check(!after.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Forward click after a scroll gesture");
         }
 
-        private static void SwipeLeftThenRight()
+        private static void WheelTakesOver()
+        {
+            Console.WriteLine("== Normal wheel input takes over even if the Forward release is missing");
+            using (var window = TestWindow.Show())
+            {
+                Check(window.ToFront(), "wheel target is in front");
+                window.PointInside();
+                Thread.Sleep(100);
+                Drain();
+                Mouse(MOUSEEVENTF_WHEEL, unchecked((uint)-120));
+                Check(SpinWait.SpinUntil(() => !window.Wheels.IsEmpty, 1500), "idle wheel reached the window");
+                Mouse(MOUSEEVENTF_XDOWN, 2);
+                try
+                {
+                    // Our observer hook runs before WinGestures. Verify actual delivery as well.
+                    for (int i = 0; i < 6; i++) { Move(0, 4); Thread.Sleep(15); }
+                    Thread.Sleep(200);
+                    var drag = window.Wheels.ToArray();
+                    Check(drag.Length > 1 && drag[0] == -120 && drag.Skip(1).All(d => d < 0),
+                        "window received downward Forward scrolling before takeover");
+                    Drain();
+                    Mouse(MOUSEEVENTF_WHEEL, 120);
+                    Check(SpinWait.SpinUntil(() => window.Wheels.Count > drag.Length, 1500), "wheel took over the drag");
+                    for (int i = 0; i < 10; i++) { Move(0, 6); Thread.Sleep(10); }
+                    Thread.Sleep(200);
+                    Check(window.Wheels.Skip(drag.Length).SequenceEqual(new[] { 120 }), "only the unchanged wheel step reached the window");
+                }
+                finally { Mouse(MOUSEEVENTF_XUP, 2); }
+                Thread.Sleep(300);
+                var events = Drain();
+                Check(!events.Any(x => !x.Keyboard && x.Message == WM_MOUSEWHEEL), "no extra drag scrolling after wheel input");
+                Check(!events.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no stray Forward click");
+            }
+        }
+
+        private static void SwitchDesktops(bool invertDesktop)
         {
             _direct = DirectSwitchingFromLog();
             Console.WriteLine("== WinGestures log: direct desktop switching " + (_direct ? "available" : "unavailable, shortcut keys in use"));
@@ -140,8 +176,9 @@ namespace WinGestures.E2E
             Console.WriteLine("   desktops: " + DesktopCount() + ", current #" + start);
             Check(start == 0 && DesktopCount() >= 2, "a second desktop exists to the right of the current one");
 
-            Console.WriteLine("== Hold Back, swipe left -> the desktop on the right (natural direction)");
-            Swipe(-20, 0);
+            int toRight = invertDesktop ? 20 : -20;
+            Console.WriteLine("== Hold Back, swipe to desktop on right (invert desktop: " + invertDesktop + ")");
+            Swipe(toRight, 0);
             var e = Drain();
             if (_direct) CheckNoKeys(e, "no shortcut keys were sent (switched directly)");
             else CheckChord(e, VK_RIGHT, "Win+Ctrl+Right");
@@ -149,16 +186,16 @@ namespace WinGestures.E2E
             Check(!e.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no Back click after a swipe");
             Thread.Sleep(800);
 
-            Console.WriteLine("== Hold Back, swipe right -> back to the desktop on the left");
-            Swipe(20, 0);
+            Console.WriteLine("== Hold Back, swipe back to the desktop on the left");
+            Swipe(-toRight, 0);
             e = Drain();
             if (_direct) CheckNoKeys(e, "no shortcut keys were sent (switched directly)");
             else CheckChord(e, VK_LEFT, "Win+Ctrl+Left");
             Check(WaitForDesktop(start), "Windows is back on the first desktop (#" + DesktopIndex() + ")");
             Thread.Sleep(800);
 
-            Console.WriteLine("== Hold Back, swipe right on the first desktop -> nothing (no desktop there)");
-            Swipe(20, 0);
+            Console.WriteLine("== Hold Back, try to go left on the first desktop -> nothing (no desktop there)");
+            Swipe(-toRight, 0);
             e = Drain();
             if (_direct) CheckNoKeys(e, "no shortcut keys were sent");
             Check(WaitForDesktop(start), "still on the first desktop");
@@ -373,11 +410,20 @@ namespace WinGestures.E2E
             }
         }
 
-        /// <summary>A plain window with a text box, on its own UI thread, for the foreground-lock test.</summary>
-        private sealed class TestWindow : IDisposable
+        /// <summary>A plain window on its own UI thread for foreground and wheel delivery tests.</summary>
+        private sealed class TestWindow : IDisposable, System.Windows.Forms.IMessageFilter
         {
             private System.Windows.Forms.Form _form;
             private System.Windows.Forms.TextBox _box;
+            public readonly ConcurrentQueue<int> Wheels = new ConcurrentQueue<int>();
+
+            public bool PreFilterMessage(ref System.Windows.Forms.Message m)
+            {
+                if (m.Msg == WM_MOUSEWHEEL) Wheels.Enqueue((short)(m.WParam.ToInt64() >> 16));
+                return false;
+            }
+
+            public void PointInside() { _form.Invoke(new Action(() => SetCursorPos(_form.Left + 100, _form.Top + 80))); }
 
             public static TestWindow Show()
             {
@@ -389,6 +435,7 @@ namespace WinGestures.E2E
                     w._box = new System.Windows.Forms.TextBox { Dock = System.Windows.Forms.DockStyle.Top };
                     w._form.Controls.Add(w._box);
                     w._form.Shown += (s, e) => ready.Set();
+                    System.Windows.Forms.Application.AddMessageFilter(w);
                     System.Windows.Forms.Application.Run(w._form);
                 }) { IsBackground = true };
                 t.SetApartmentState(ApartmentState.STA);
@@ -677,6 +724,7 @@ namespace WinGestures.E2E
 
         private const int WM_MOUSEMOVE = 0x200, WM_MOUSEWHEEL = 0x20A, WM_XBUTTONDOWN = 0x20B, WM_XBUTTONUP = 0x20C;
         private const uint MOUSEEVENTF_MOVE = 1, MOUSEEVENTF_XDOWN = 0x80, MOUSEEVENTF_XUP = 0x100;
+        private const uint MOUSEEVENTF_WHEEL = 0x0800;
         private const uint VK_TAB = 0x09, VK_LEFT = 0x25, VK_RIGHT = 0x27, VK_LWIN = 0x5B, VK_LCONTROL = 0xA2;
         private const ushort VK_ESCAPE = 0x1B, VK_D = 0x44, VK_F4 = 0x73;
 

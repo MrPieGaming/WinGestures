@@ -53,20 +53,19 @@ jobs:
       - name: End-to-end test with synthetic input
         run: tests/WinGestures.E2E/bin/Release/net48/WinGestures.E2E.exe
 
-      # Again with direct desktop switching turned off, so the shortcut-key path stays tested.
+      # Reverse desktop swipes only. Forward and ordinary wheel directions must stay the same.
       - name: End-to-end test with shortcut keys (direct switching off)
         shell: pwsh
         run: |
           Stop-Process -Id $env:WG_PID
           Start-Sleep -Seconds 1
           $ini = Join-Path $env:APPDATA 'WinGestures\settings.ini'
-          $text = (Get-Content $ini -Raw) -replace 'DirectSwitching=true', 'DirectSwitching=false'
-          Set-Content $ini $text -NoNewline
+          Set-Content $ini "DirectSwitching=false`nInvertDesktopDirection=true`nInvertScroll=false`nDebugLogging=true`n" -NoNewline
           $exe = Resolve-Path 'src/WinGestures/bin/Release/net48/WinGestures.exe'
           $p = Start-Process $exe -ArgumentList '--no-update-check' -PassThru
           Start-Sleep -Seconds 8
           "WG_PID=$($p.Id)" >> $env:GITHUB_ENV
-          tests/WinGestures.E2E/bin/Release/net48/WinGestures.E2E.exe
+          tests/WinGestures.E2E/bin/Release/net48/WinGestures.E2E.exe --invert-desktop
           if ($LASTEXITCODE -ne 0) { throw "end-to-end test failed with shortcut keys" }
 
       - name: Check it is still running, then stop it

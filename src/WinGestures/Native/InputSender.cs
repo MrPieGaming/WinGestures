@@ -42,13 +42,18 @@ namespace WinGestures.Native
             return Send(inputs);
         }
 
+        public static long WheelTag(ushort holdId) { return Tag | holdId; }
+
+        public static ushort WheelHoldId(IntPtr extraInfo) { return (ushort)(extraInfo.ToInt64() & 0xFFFF); }
+
         /// <summary>Sends wheel events (each below one notch) in one atomic batch.</summary>
-        public static bool Wheel(System.Collections.Generic.IList<int> deltas)
+        public static bool Wheel(System.Collections.Generic.IList<int> deltas, ushort holdId)
         {
             if (deltas.Count == 0) return true;
+            long tag = WheelTag(holdId);
             var inputs = new NativeMethods.INPUT[deltas.Count];
             for (int i = 0; i < deltas.Count; i++)
-                inputs[i] = Mouse(NativeMethods.MOUSEEVENTF_WHEEL, unchecked((uint)deltas[i]), 0, Tag);
+                inputs[i] = Mouse(NativeMethods.MOUSEEVENTF_WHEEL, unchecked((uint)deltas[i]), 0, tag);
             return Send(inputs);
         }
 

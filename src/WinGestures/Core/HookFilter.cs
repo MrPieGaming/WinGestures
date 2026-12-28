@@ -7,7 +7,9 @@ namespace WinGestures.Core
         XButtonUp,
         /// <summary>Left, right or middle button pressed.</summary>
         OtherButtonDown,
-        /// <summary>Anything else: other button releases, wheel...</summary>
+        /// <summary>Vertical or horizontal wheel input.</summary>
+        Wheel,
+        /// <summary>Anything else, including other button releases.</summary>
         Other,
     }
 
@@ -18,7 +20,7 @@ namespace WinGestures.Core
         ButtonDown,
         ButtonUp,
         Move,
-        /// <summary>The active gesture was cancelled by another button press.</summary>
+        /// <summary>Another button or wheel input cancelled the active gesture.</summary>
         Cancel,
         /// <summary>One of our own heartbeat moves arrived: the hook is alive.</summary>
         Heartbeat,
@@ -26,16 +28,20 @@ namespace WinGestures.Core
 
     public struct HookDecision
     {
-        public HookDecision(bool swallow, HookNotify notify)
+        public HookDecision(bool swallow, HookNotify notify, ushort holdId = 0)
         {
             Swallow = swallow;
             Notify = notify;
+            HoldId = holdId;
         }
 
         /// <summary>True: block the event. False: pass it on untouched.</summary>
         public bool Swallow { get; private set; }
 
         public HookNotify Notify { get; private set; }
+
+        /// <summary>On Forward down, the ID to tag this hold's wheel batches with.</summary>
+        public ushort HoldId { get; private set; }
 
         public static readonly HookDecision PassThrough = new HookDecision(false, HookNotify.None);
     }
@@ -53,6 +59,9 @@ namespace WinGestures.Core
         private volatile GestureButton _active = GestureButton.None;
         private volatile bool _freezePointer;
         private bool _swallowUpBack, _swallowUpForward;
+        // Keep the sequence across cancellation and hook resets. Low words 0..2 are reserved
+        // for ordinary injected input, heartbeat and foreground permission.
+        private ushort _forwardHoldId = 2;
 
         public bool Enabled
         {
@@ -69,12 +78,18 @@ namespace WinGestures.Core
         /// <param name="button">For X button events: which one.</param>
         /// <param name="ownInjected">The event carries our own injection tag.</param>
         /// <param name="heartbeat">The event is one of our heartbeat moves.</param>
-        public HookDecision Decide(MouseEventKind kind, GestureButton button, bool ownInjected, bool heartbeat)
+        /// <param name="wheelHoldId">For our wheel events, the originating Forward hold.</param>
+        public HookDecision Decide(MouseEventKind kind, GestureButton button, bool ownInjected, bool heartbeat, ushort wheelHoldId = 0)
         {
             if (ownInjected)
             {
-                // Our own synthetic input is never interpreted. Heartbeats are swallowed so the
-                // 1 px they carry never moves the pointer.
+                // A batch may still be in flight after a release and another Forward press.
+                if (kind == MouseEventKind.Wheel)
+                {
+                    lock (_gate)
+                        return new HookDecision(_active != GestureButton.Forward || wheelHoldId != _forwardHoldId, HookNotify.None);
+                }
+                // Swallow heartbeats so the 1 px they carry never moves the pointer.
                 return heartbeat ? new HookDecision(true, HookNotify.Heartbeat) : HookDecision.PassThrough;
             }
 
@@ -97,6 +112,11 @@ namespace WinGestures.Core
                             // Swipes hold the pointer still; anchor scrolling lets it move freely.
                             _freezePointer = button == GestureButton.Back;
                             SetSwallowUp(button, true);
+                            if (button == GestureButton.Forward)
+                            {
+                                _forwardHoldId = (ushort)(_forwardHoldId == ushort.MaxValue ? 3 : _forwardHoldId + 1);
+                                return new HookDecision(true, HookNotify.ButtonDown, _forwardHoldId);
+                            }
                             return new HookDecision(true, HookNotify.ButtonDown);
                         }
                         // The other thumb button while a gesture runs: leave it alone entirely.
@@ -118,6 +138,13 @@ namespace WinGestures.Core
                         // Swallowed even after a cancel, so no stray release reaches the app.
                         return new HookDecision(true, HookNotify.ButtonUp);
                     }
+
+                case MouseEventKind.Wheel:
+                    // A lost Forward release can leave drag scrolling active. The user's
+                    // wheel always passes through and takes priority over the drag.
+                    if (_active != GestureButton.Forward) return HookDecision.PassThrough;
+                    Cancel();
+                    return new HookDecision(false, HookNotify.Cancel);
 
                 case MouseEventKind.OtherButtonDown:
                     if (_active == GestureButton.None) return HookDecision.PassThrough;

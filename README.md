@@ -50,7 +50,7 @@ Right-click the tray icon:
 | **Settings...** | Opens the settings window (also: left-click the icon). |
 | **Start with Windows** | Starts WinGestures when you sign in (per-user, no admin needed). |
 | **Open log folder** | Opens `%APPDATA%\WinGestures\logs`. |
-| *WinGestures 1.0.2* | The version you are running (greyed out, for reference). |
+| *WinGestures 1.1.3* | The version you are running (greyed out, for reference). |
 | *● Direct desktop switching: on / off / unavailable* | Status only (clicking it does nothing). Lime dot: swipes and Task View go straight to Windows. Grey dot: shortcut keys are used, because the setting is off or because Windows didn't allow it (hover for the reason). See [Direct desktop switching](#direct-desktop-switching). |
 | **Check for updates...** | Checks GitHub now. When a newer version is known, this item reads **Install update x.y.z...** in bold. |
 | **Exit** | Stops WinGestures. |
@@ -63,9 +63,9 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | --- | --- | --- | --- |
 | Scroll speed | 100 % | 10–400 % | How far the page scrolls per bit of mouse movement. At 100 %, each pixel of mouse movement scrolls about 1.7 px of a typical web page. |
 | Dead zone | 10 px | 2–100 | Moving less than this (up or down) from where you pressed Forward still counts as a normal Forward click. |
-| Invert scroll direction | off | | On: moving the mouse down scrolls up. |
+| Invert scroll direction | off | | On: moving the mouse down while holding Forward scrolls up. |
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
-| Invert desktop direction | off | | Off = natural (swipe left → desktop on the right). On: swipe left → desktop on the left. |
+| Invert desktop direction | off | | Only for horizontal Back swipes. Off: swipe left → desktop on the right. On: swipe left → desktop on the left. |
 | Switch desktops and open Task View directly | on | | *Experimental.* On: asks Windows directly, so it works while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab. |
 | Check for updates automatically | on | | Checks GitHub one minute after start, then once a day. |
 | Install updates automatically | on | | Installs a newer version by itself. Off: you get a notification and install with one click. |
@@ -74,6 +74,8 @@ Only one copy runs at a time; starting it again just tells you it is already run
 Distances are in logical pixels and are scaled for each monitor's display scaling, so they feel the same on a 100 % and a 200 % monitor.
 
 Scrolling follows your hand one to one: the same movement always scrolls the same amount, and the dead zone only counts once per press (after that every movement scrolls). Pointer acceleration in Windows applies, so a quick move scrolls further than a slow one, just as it moves the pointer further.
+
+Neither direction setting changes your regular mouse wheel. As of **1.1.3**, using the wheel during a Forward drag ends the drag so the two kinds of scrolling don't compete. Release and hold Forward again to resume drag scrolling.
 
 **Apply** puts changes into effect while the window stays open, so you can tune them as you try; it is greyed out when nothing has changed. **OK** applies and closes, **Cancel** closes without applying anything not yet applied.
 
