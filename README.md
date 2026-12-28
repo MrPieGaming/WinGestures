@@ -16,16 +16,16 @@ Mac-style thumb-button gestures for Windows, made for the Keychron M5 (works wit
 - **Just click** Back or Forward (press and release without swiping or leaving the dead zone) and you get a normal Back / Forward click.
 - Everything else your mouse does passes through untouched.
 
-It is a single small `.exe` (.NET Framework 4.8, which is built into Windows 10 and 11). No installer, no admin rights. It keeps itself up to date from this repository's releases (see [Updates](#updates)); apart from that it never touches the network.
+It is a single small `.exe` (.NET Framework 4.8, which is built into Windows 10 and 11) that installs itself as a normal Windows app. It can also work [in apps that run as administrator](#administrator-apps), such as many games. It keeps itself up to date from this repository's releases (see [Updates](#updates)); apart from that it never touches the network.
 
 ## Download
 
 1. Open the [latest release](../../releases/latest) and download **WinGestures.exe**.
-2. Put it somewhere permanent that you can write to, for example `C:\Users\<you>\Apps\WinGestures\WinGestures.exe` (not `Program Files`, or it cannot update itself). If you use **Start with Windows**, it remembers this location; if you move the exe later, just run it once from the new place.
+2. Open it, and choose **Install**. You can delete the downloaded file afterwards.
 
-## First run
+## Installing
 
-Double-click `WinGestures.exe`.
+Double-click the downloaded `WinGestures.exe`.
 
 The exe is not code-signed, so the first time Windows may show **"Windows protected your PC"** (SmartScreen):
 
@@ -33,6 +33,18 @@ The exe is not code-signed, so the first time Windows may show **"Windows protec
 2. Click **Run anyway**.
 
 If instead nothing seems to happen, or Windows says the file is blocked: right-click the exe → **Properties** → tick **Unblock** at the bottom → **OK**, then run it again.
+
+The setup window has three choices:
+
+- **Start with Windows**: starts WinGestures when you sign in.
+- **Work in administrator apps**: see [Administrator apps](#administrator-apps).
+- **Install updates automatically**: on unless you untick it. When it's off, WinGestures tells you about a new version and you decide when to install it. See [Updates](#updates).
+
+You can change all of these later.
+
+**Install** puts WinGestures in `C:\Program Files\WinGestures`, adds it to the Start menu, and lists it in *Settings → Apps → Installed apps*, where you can uninstall it. Windows asks for permission once. If you already use a downloaded copy, installing replaces it and keeps your settings.
+
+**Run without installing** just runs the exe from where it is and doesn't ask again. Keep it in a folder you can write to, or it can't update itself. To install it later, right-click the tray icon → **Install WinGestures...**.
 
 WinGestures then sits in the notification area (bottom right; you may need to click **^** to see it, and you can drag it onto the taskbar to keep it visible). A short notice appears the first time.
 
@@ -48,14 +60,15 @@ Right-click the tray icon:
 | --- | --- |
 | **Enabled** | Turns all gestures on or off. When off, the icon is greyed and the mouse behaves exactly as without WinGestures (the hook is removed). |
 | **Settings...** | Opens the settings window (also: left-click the icon). |
-| **Start with Windows** | Starts WinGestures when you sign in (per-user, no admin needed). |
+| **Start with Windows** | Starts WinGestures when you sign in. |
 | **Open log folder** | Opens `%APPDATA%\WinGestures\logs`. |
-| *WinGestures 1.1.3* | The version you are running (greyed out, for reference). |
+| *WinGestures 1.2.0* | The version you are running (greyed out, for reference). It says *(administrator)* while it also works in administrator apps. |
 | *● Direct desktop switching: on / off / unavailable* | Status only (clicking it does nothing). Lime dot: swipes and Task View go straight to Windows. Grey dot: shortcut keys are used, because the setting is off or because Windows didn't allow it (hover for the reason). See [Direct desktop switching](#direct-desktop-switching). |
 | **Check for updates...** | Checks GitHub now. When a newer version is known, this item reads **Install update x.y.z...** in bold. |
+| **Install WinGestures...** | Only in a copy that isn't installed: opens setup. |
 | **Exit** | Stops WinGestures. |
 
-Only one copy runs at a time; starting it again just tells you it is already running.
+Only one copy runs at a time; opening it again, for example from the Start menu, shows its settings.
 
 ## Settings
 
@@ -67,6 +80,7 @@ Only one copy runs at a time; starting it again just tells you it is already run
 | Swipe distance | 60 px | 20–400 | How far you move while holding Back before a swipe counts. |
 | Invert desktop direction | off | | Only for horizontal Back swipes. Off: swipe left → desktop on the right. On: swipe left → desktop on the left. |
 | Switch desktops and open Task View directly | on | | *Experimental.* On: asks Windows directly, so it works while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab. |
+| Work in administrator apps | off | | Installed copy only. Gestures also work while an app that runs as administrator is in front. See [Administrator apps](#administrator-apps). |
 | Check for updates automatically | on | | Checks GitHub one minute after start, then once a day. |
 | Install updates automatically | on | | Installs a newer version by itself. Off: you get a notification and install with one click. |
 | Debug logging | off | | Writes button and gesture events to the log. Never logs keyboard input. |
@@ -81,6 +95,22 @@ Neither direction setting changes your regular mouse wheel. As of **1.1.3**, usi
 
 Settings are saved in `%APPDATA%\WinGestures\settings.ini`. Delete that file to go back to defaults.
 
+## Administrator apps
+
+*New in 1.2.0.*
+
+Windows hides mouse input from normal programs while an app that runs as administrator is in front. That includes many games (their anti-cheat needs it), Task Manager, Registry Editor and most installers. Gestures do nothing there unless WinGestures runs as administrator too.
+
+Tick **Work in administrator apps** during setup or in Settings. Windows asks for permission once. From then on a scheduled task starts WinGestures with administrator rights when you sign in or open it, without asking again. Your Windows account has to be an administrator.
+
+It is off by default, because a program with administrator rights deserves more care:
+
+- It only works for the installed copy. Program Files is protected, so another program can't replace the exe that gets those rights. The scheduled task can't be changed by normal programs either.
+- Updates are downloaded and checked inside that protected folder.
+- Settings, logs, web pages and folders are still handled with your normal rights.
+
+Gestures still can't work on the lock screen or on Windows' own permission prompts; nothing can. Some games may ignore or object to simulated input. Drag scrolling sends that to the game, and WinGestures can't know each anti-cheat's rules.
+
 ## Updates
 
 From version 1.0.2, WinGestures updates itself from this repository's [releases](../../releases):
@@ -91,7 +121,9 @@ From version 1.0.2, WinGestures updates itself from this repository's [releases]
 
 To decide yourself, untick **Install updates automatically** in Settings: you then get a notification, and clicking it (or **Install update...** in the tray menu) shows the update and installs it. Untick **Check for updates automatically** too to stop all network access; **Check for updates...** in the menu still works on demand.
 
-The exe has to be in a folder you can write to for this to work. If it isn't, WinGestures tells you and offers to open the release page.
+If WinGestures is installed and **Work in administrator apps** is off, it has no right to change Program Files. It then notifies you instead, and Windows asks for permission when you install the update. With **Work in administrator apps** on, updates need no prompt; untick **Install updates automatically** if you would rather approve each one.
+
+A copy that isn't installed has to be in a folder you can write to. If it isn't, WinGestures tells you and offers to open the release page.
 
 **Test builds.** New features that may not stay are first published as *pre-releases* with versions like `1.2.0-beta.1`. Installed copies never update to a pre-release on their own; you download one by hand to try it. A test build then updates itself to the next regular release (`1.2.0` or later), whether or not that release keeps the feature.
 
@@ -113,8 +145,8 @@ Scrolling and Back/Forward clicks are unaffected: like your real scroll wheel an
 **Nothing happens when I hold a thumb button.**
 Check the tray icon is in colour (enabled). Make sure the buttons are plain Back/Forward in Keychron Launcher and in any other mouse software (Logi Options+, etc.), and that no other tool (AutoHotkey script, X-Mouse Button Control) is grabbing them. Turn on **Debug logging**, try again, and look in the log: every press should show up as `Back down` / `Forward down`.
 
-**Gestures don't work over some windows (Task Manager, Registry Editor, installers, apps "Run as administrator").**
-Windows does not let a normal program see or send input to windows that run with administrator rights. Over those windows the thumb buttons simply act as normal Back/Forward, and swipes/scrolling started elsewhere may not reach them. If you need gestures there too, run WinGestures itself as administrator (right-click → Run as administrator; to start it elevated at sign-in, create a Task Scheduler task with "Run with highest privileges" instead of using Start with Windows).
+**Gestures don't work in some games or windows (Task Manager, Registry Editor, installers).**
+Those run as administrator. Turn on **Work in administrator apps** in Settings (see [Administrator apps](#administrator-apps)). If it is on, check that the version line in the tray menu says *(administrator)*.
 
 **Scrolling is jumpy in some old programs.**
 WinGestures sends many small wheel steps for smooth scrolling. Modern apps (browsers, Office, Explorer, most Electron/UWP apps) use them directly. Some older programs collect them and only move a full notch (3 lines) at a time.
@@ -141,10 +173,10 @@ After you type in a window, Windows keeps that window at the front for a while (
 Raise **Swipe distance** (Back) or **Dead zone** (Forward).
 
 **Updating failed.**
-Look in the log for the reason. You can always update by hand: exit WinGestures, download the new `WinGestures.exe` from the [releases](../../releases/latest), replace the old file and start it.
+Look in the log for the reason. You can always update by hand: download the new `WinGestures.exe` from the [releases](../../releases/latest), open it and choose **Install**.
 
 **I want it gone.**
-Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%APPDATA%\WinGestures`.
+Uninstall it in *Settings → Apps → Installed apps*. Your settings stay in `%APPDATA%\WinGestures`; delete that folder too if you don't want them. For a copy that isn't installed: untick **Start with Windows**, choose **Exit** and delete the exe.
 
 ### Logs
 
@@ -161,6 +193,8 @@ Untick **Start with Windows**, choose **Exit**, delete the exe and the folder `%
 - The hook is reinstalled after resume from sleep and after unlocking. Key combinations are sent as one atomic press-and-release batch, so no modifier key can stay down.
 - Desktop switches go through Explorer's `IVirtualDesktopManagerInternal` (called through its vtable, only for interface IDs whose layout is known, and verified against the registry's record of the current desktop); Task View through `shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}`, run on a short-lived STA thread so the gesture worker never waits. Failures fall back to the shortcut keys.
 - After the Task View command, WinGestures watches the foreground window for up to 300 ms. If Explorer didn't take the front (Windows' foreground lock refused it), it sends one tagged mouse event with no movement, which makes WinGestures the program that sent the last input and so allowed to change the front window, passes that right to Explorer with `AllowSetForegroundWindow`, and runs the command again. Win+Tab is the last resort. A refusal is temporary, so it never turns Direct mode off.
+- The exe is its own installer. The part that needs administrator rights is the same exe started once more through Windows' prompt (`--setup-step`); it accepts no file names, and for an update it downloads and checks the release itself.
+- Administrator mode is a scheduled task with highest privileges that only administrators can change. While elevated, WinGestures writes settings and logs using a copy of its token without administrator rights, so a link planted in your user folder can't redirect them into a protected place.
 - Per-monitor DPI aware (v2): positions are physical pixels and distances are scaled by the DPI of the monitor where the gesture starts.
 
 The gesture and scroll logic (`src/WinGestures/Core`) has no Win32 code and is covered by unit tests. The Win32 parts are in `src/WinGestures/Native`, the tray app in `src/WinGestures/App`.
@@ -178,6 +212,8 @@ The exe is `src\WinGestures\bin\Release\net48\WinGestures.exe`.
 
 `tests\WinGestures.E2E` is an end-to-end check that injects synthetic thumb-button input into a running WinGestures and watches what it sends back. It moves the pointer, switches desktops and opens Task View, so it is meant for CI, not your own desktop.
 
+`tests\installed-app.ps1` tests setup, administrator mode, updates and uninstall. It changes the PC's sign-in policy and account password, so it only runs on GitHub Actions.
+
 GitHub Actions (`.github/workflows/build.yml`) builds, runs the unit tests, starts the exe and checks it stays running, runs the end-to-end check, and on a `v*` tag publishes a release with `WinGestures.exe` and its `WinGestures.exe.sha256` (which the updater uses). On other builds it also runs a real self-update: a copy built as version 0.0.1 is started with `--update-now` and must replace itself with the latest release and restart. To release a new version, raise `<Version>` in `src\WinGestures\WinGestures.csproj`, then:
 
 ```powershell
@@ -185,6 +221,6 @@ git tag v1.0.3
 git push origin v1.0.3
 ```
 
-Command-line options (not needed in normal use): `--no-update-check` (no network in this run), `--update-now` (check at once and install a newer release without asking).
+Command-line options (not needed in normal use): `--no-update-check` (no network in this run), `--update-now` (check at once and install a newer release without asking), `--install` (install without the setup window; add `--start-with-windows`, `--work-as-admin` and `--quiet` as wanted), `--uninstall` (add `--quiet` for no questions). Windows still asks for permission.
 
 The icon is generated by `tools\make-icon.ps1`.

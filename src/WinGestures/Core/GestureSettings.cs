@@ -55,6 +55,21 @@ namespace WinGestures.Core
         /// <summary>Download and install a newer release without asking (only when no gesture is held).</summary>
         public bool InstallUpdatesAutomatically { get; set; } = true;
 
+        /// <summary>"Run without installing" was chosen, so a downloaded copy no longer offers to install itself.</summary>
+        public bool RunWithoutInstalling { get; set; }
+
+        /// <summary>
+        /// The single "install updates automatically" choice in setup. Turning it on needs the
+        /// check too; turning it off keeps the check, so new versions are still announced.
+        /// </summary>
+        public void SetAutomaticUpdates(bool on)
+        {
+            if (on) CheckForUpdates = true;
+            InstallUpdatesAutomatically = on;
+        }
+
+        public bool UpdatesAutomatically { get { return CheckForUpdates && InstallUpdatesAutomatically; } }
+
         public GestureSettings Clone()
         {
             return (GestureSettings)MemberwiseClone();
@@ -91,6 +106,7 @@ namespace WinGestures.Core
             sb.AppendLine("DebugLogging=" + DebugLogging.ToString(c).ToLowerInvariant());
             sb.AppendLine("CheckForUpdates=" + CheckForUpdates.ToString(c).ToLowerInvariant());
             sb.AppendLine("InstallUpdatesAutomatically=" + InstallUpdatesAutomatically.ToString(c).ToLowerInvariant());
+            sb.AppendLine("RunWithoutInstalling=" + RunWithoutInstalling.ToString(c).ToLowerInvariant());
             return sb.ToString();
         }
 
@@ -122,6 +138,7 @@ namespace WinGestures.Core
             s.DebugLogging = GetBool(values, "DebugLogging", s.DebugLogging);
             s.CheckForUpdates = GetBool(values, "CheckForUpdates", s.CheckForUpdates);
             s.InstallUpdatesAutomatically = GetBool(values, "InstallUpdatesAutomatically", s.InstallUpdatesAutomatically);
+            s.RunWithoutInstalling = GetBool(values, "RunWithoutInstalling", s.RunWithoutInstalling);
             // Older files may still contain MaxScrollSpeed (removed in version 4); it is ignored.
             return s.Normalize();
         }

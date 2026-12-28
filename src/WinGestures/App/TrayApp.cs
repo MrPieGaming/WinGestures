@@ -5,9 +5,12 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using SynchronizationContext = System.Threading.SynchronizationContext;
+using ThreadPool = System.Threading.ThreadPool;
+using RegisteredWaitHandle = System.Threading.RegisteredWaitHandle;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using WinGestures.Core;
+using WinGestures.Native;
 
 namespace WinGestures.App
 {
@@ -23,6 +26,13 @@ namespace WinGestures.App
         private GestureSettings _settings;
         private SettingsForm _settingsForm;
         private bool _exiting;
+        private readonly RegisteredWaitHandle _showWait, _exitWait;
+
+        /// <summary>What to do once this copy has fully stopped, such as starting another one.</summary>
+        public Action AfterExit { get; private set; }
+
+        /// <summary>"Install WinGestures..." was chosen.</summary>
+        public bool OpenSetupAfterExit { get; private set; }
 
         // Direct desktop switching status: a read-only line with a lime "LED" dot when on.
         private readonly StatusLineItem _directItem;
@@ -54,7 +64,7 @@ namespace WinGestures.App
         private bool _balloonIsUpdate;
         private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(24);
 
-        public TrayApp(bool firstRun, StartupOptions options)
+        public TrayApp(bool firstRun, StartupOptions options, SingleInstance instance)
         {
             _options = options ?? new StartupOptions();
             _settings = SettingsStore.Load();
@@ -74,7 +84,7 @@ namespace WinGestures.App
             _directItem = new StatusLineItem("Direct desktop switching: checking...", _dotOff);
             menu.Items.Add(_directItem); // a section of its own: status only
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersionText) { Enabled = false });
+            menu.Items.Add(new ToolStripMenuItem("WinGestures " + Updater.CurrentVersionText + (UserRights.IsElevated ? " (administrator)" : "")) { Enabled = false });
             menu.ItemClicked += (s, e) => _statusLineClicked = e.ClickedItem == _directItem;
             menu.Closing += (s, e) =>
             {
@@ -84,6 +94,8 @@ namespace WinGestures.App
             };
             _updateItem = new ToolStripMenuItem("Check for updates...", null, (s, e) => OnUpdateMenuItem());
             menu.Items.Add(_updateItem);
+            if (!AppPaths.IsInstalledCopy)
+                menu.Items.Add(new ToolStripMenuItem("Install WinGestures...", null, (s, e) => { OpenSetupAfterExit = true; ExitApp(); }));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Exit", null, (s, e) => ExitApp()));
             menu.Opening += (s, e) => _startupItem.Checked = StartupManager.IsEnabled;
@@ -115,12 +127,22 @@ namespace WinGestures.App
 
             UpdateTrayState();
             _tray.Visible = true;
+            _showWait = OnSignal(instance.ShowRequested, ShowSettings);
+            _exitWait = OnSignal(instance.ExitRequested, ExitApp);
 
+            bool missingRights = AppPaths.IsInstalledCopy && !UserRights.IsElevated && AdminTask.Exists;
+            if (missingRights) Logger.Info("administrator mode is on, but Windows started WinGestures without administrator rights");
             if (_options.UpdatedFrom != null)
             {
                 Logger.Info("updated from " + _options.UpdatedFrom + " to " + Updater.CurrentVersionText);
                 _tray.ShowBalloonTip(5000, "WinGestures was updated",
-                    "Now running version " + Updater.CurrentVersionText + " (was " + _options.UpdatedFrom + ").", ToolTipIcon.Info);
+                    "Now running version " + Updater.CurrentVersionText + " (was " + _options.UpdatedFrom + ")." +
+                    (AppPaths.IsInstalledCopy ? "" : " Right-click this icon to install it as a Windows app."), ToolTipIcon.Info);
+            }
+            else if (missingRights)
+            {
+                _tray.ShowBalloonTip(10000, "Gestures won't work in administrator apps",
+                    "Windows started WinGestures without administrator rights. Everything else works.", ToolTipIcon.Warning);
             }
             else if (firstRun)
             {
@@ -137,6 +159,13 @@ namespace WinGestures.App
                 _updateTimer.Tick += (s, e) => OnUpdateTimer();
                 _updateTimer.Start();
             }
+        }
+
+        /// <summary>Runs an action on the UI thread whenever another WinGestures.exe asks for it.</summary>
+        private RegisteredWaitHandle OnSignal(System.Threading.EventWaitHandle signal, Action action)
+        {
+            return ThreadPool.RegisterWaitForSingleObject(signal,
+                (state, timedOut) => _ui.Post(_ => { if (!_exiting) action(); }, null), null, System.Threading.Timeout.Infinite, false);
         }
 
         // ---------------- updates ----------------
@@ -159,7 +188,8 @@ namespace WinGestures.App
 
         private bool WantsAutoInstall
         {
-            get { return _options.UpdateNow || (_settings.CheckForUpdates && _settings.InstallUpdatesAutomatically); }
+            // Without administrator rights the installed copy can't update silently: it notifies instead.
+            get { return !Updater.NeedsPermission && (_options.UpdateNow || (_settings.CheckForUpdates && _settings.InstallUpdatesAutomatically)); }
         }
 
         private void OnUpdateMenuItem()
@@ -218,7 +248,7 @@ namespace WinGestures.App
             if (_updateBusy) return;
             var answer = MessageBox.Show(
                 "WinGestures " + release.Version + " is available (you have " + Updater.CurrentVersionText + ").\n\n" +
-                "Yes: download and install it now. WinGestures restarts by itself.\n" +
+                "Yes: download and install it now. WinGestures restarts by itself." + (Updater.NeedsPermission ? " Windows asks for permission first." : "") + "\n" +
                 "No: open the release page to see what changed.",
                 "WinGestures update", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
             if (answer == DialogResult.Yes) InstallUpdate(release, automatic: false);
@@ -235,12 +265,21 @@ namespace WinGestures.App
             SetUpdateItem("Downloading update...", false);
             try
             {
+                if (Updater.NeedsPermission)
+                {
+                    var result = await System.Threading.Tasks.Task.Run(() => Installer.Update());
+                    if (result != SetupResult.Done || _exiting) return; // declined, or setup already said what went wrong
+                    string from = Updater.CurrentVersionText;
+                    AfterExit = () => Process.Start(AppPaths.InstalledExe, "--updated-from " + from);
+                    ExitApp();
+                    return;
+                }
                 string file = await Updater.DownloadAsync(release);
                 if (_exiting) return;
                 for (int i = 0; i < 600 && _service.IsGestureActive; i++) await System.Threading.Tasks.Task.Delay(500);
 
                 Logger.Info("installing update " + release.Version);
-                Updater.InstallAndRestart(file, Updater.CurrentVersionText);
+                Updater.InstallAndRestart(file, release.Version, Updater.CurrentVersionText);
                 ExitApp();
             }
             catch (Exception ex)
@@ -293,7 +332,7 @@ namespace WinGestures.App
         {
             try
             {
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                UserRights.OpenAsNormalUser(url);
             }
             catch (Exception ex)
             {
@@ -439,24 +478,57 @@ namespace WinGestures.App
                 _settingsForm.Activate();
                 return;
             }
-            _settingsForm = new SettingsForm(_settings, _iconOn);
+            _settingsForm = new SettingsForm(_settings, _iconOn, AdminTask.Exists);
             _settingsForm.Applied += ApplyFromSettingsForm;
+            _settingsForm.AdminModeChanged += ChangeAdminMode;
             _settingsForm.FormClosed += (s, e) =>
             {
                 var form = (SettingsForm)s;
-                if (form.DialogResult == DialogResult.OK && !_exiting) ApplyFromSettingsForm(form.Result);
                 _settingsForm = null;
+                if (form.DialogResult != DialogResult.OK || _exiting) return;
+                ApplyFromSettingsForm(form.Result);
+                if (form.AdminModeResult.HasValue) ChangeAdminMode(form.AdminModeResult.Value);
             };
             _settingsForm.Show();
             _settingsForm.Activate();
+        }
+
+        /// <summary>
+        /// "Work in administrator apps" in Settings. A program can't change its own rights, so
+        /// WinGestures restarts, with administrator rights or without.
+        /// </summary>
+        private async void ChangeAdminMode(bool on)
+        {
+            var result = SetupResult.Failed;
+            try
+            {
+                result = await System.Threading.Tasks.Task.Run(() => Installer.SetAdminMode(on));
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("could not change administrator mode", ex);
+                MessageBox.Show("Could not change \"Work in administrator apps\".\n\n" + ex.Message, "WinGestures", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            if (_exiting) return;
+            if (result == SetupResult.Done)
+            {
+                Logger.Info("work in administrator apps " + (on ? "on" : "off") + ": restarting");
+                AfterExit = Installer.StartInstalledCopy;
+                ExitApp();
+                return;
+            }
+            if (result == SetupResult.DoneWithoutAdminMode)
+                MessageBox.Show("A different account gave permission. \"Work in administrator apps\" only works when your own Windows account is an administrator.",
+                    "WinGestures", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (_settingsForm != null && !_settingsForm.IsDisposed) _settingsForm.SetAdminMode(AdminTask.Exists);
         }
 
         private static void OpenLogFolder()
         {
             try
             {
-                Directory.CreateDirectory(AppPaths.LogFolder);
-                Process.Start("explorer.exe", "\"" + AppPaths.LogFolder + "\"");
+                UserRights.RunAsNormalUser(() => Directory.CreateDirectory(AppPaths.LogFolder));
+                UserRights.OpenAsNormalUser(AppPaths.LogFolder);
             }
             catch (Exception ex)
             {
@@ -516,6 +588,8 @@ namespace WinGestures.App
             if (_exiting) return;
             _exiting = true;
             Logger.Info("exiting");
+            if (_showWait != null) _showWait.Unregister(null);
+            if (_exitWait != null) _exitWait.Unregister(null);
             _updateTimer.Stop();
             _updateTimer.Dispose();
             if (_settingsForm != null && !_settingsForm.IsDisposed) _settingsForm.Close();

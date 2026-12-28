@@ -101,6 +101,31 @@ jobs:
             src/WinGestures/bin/Release/net48/WinGestures.exe.sha256
           if-no-files-found: error
 
+      # Install, administrator mode, abuse attempts, updates and uninstall, on a desktop that is
+      # turned into an ordinary PC first (normal rights, elevation through Windows).
+      - name: Installed app test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $latest = (gh release view --repo '${{ github.repository }}' --json tagName --jq .tagName).TrimStart('v')
+          $old = Join-Path $env:RUNNER_TEMP 'installtest'
+          dotnet build src/WinGestures/WinGestures.csproj -c Release -p:Version=0.0.1 -o $old | Out-Null
+          # Folders every account can read, so the normal-rights half of the test can start them.
+          New-Item -ItemType Directory -Force C:\wgtest | Out-Null
+          Copy-Item "$old/WinGestures.exe" C:\wgtest\old.exe
+          # The build above replaced obj, not the Release output that was uploaded.
+          Copy-Item src/WinGestures/bin/Release/net48/WinGestures.exe C:\wgtest\new.exe
+          tests/installed-app.ps1 -Exe C:\wgtest\new.exe -OldExe C:\wgtest\old.exe -E2E (Resolve-Path tests/WinGestures.E2E/bin/Release/net48/WinGestures.E2E.exe) -Latest $latest
+
+      - name: Upload pictures of the windows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows
+          path: C:\wgtest\*.png
+          if-no-files-found: ignore
+
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -110,7 +135,7 @@ jobs:
           $dir = 'src/WinGestures/bin/Release/net48'
           $hash = (Get-FileHash "$dir/WinGestures.exe" -Algorithm SHA256).Hash
           $notes = @"
-          Download **WinGestures.exe** below and run it. No installer, needs nothing else (Windows 10 or 11). If you already run WinGestures 1.0.2 or later, it updates itself.
+          Download **WinGestures.exe** below, open it and choose **Install** (Windows 10 or 11). If you already run WinGestures 1.0.2 or later, it updates itself.
 
           The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**. See the README for details.
 
@@ -123,7 +148,7 @@ jobs:
             # installed copies never update to it on their own; a beta updates to the next release.
             $extra = @('--prerelease')
             $notes = @"
-          **Test build.** Download **WinGestures.exe** below and run it in place of your current copy. Installed copies don't update to test builds on their own; this one updates itself to the next regular release.
+          **Test build.** Download **WinGestures.exe** below, open it and choose **Install**; it replaces your current copy and keeps your settings. Installed copies don't update to test builds on their own; this one updates itself to the next regular release.
 
           The exe is not code-signed, so Windows SmartScreen may warn on first run: click **More info**, then **Run anyway**.
 

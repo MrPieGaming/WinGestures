@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using WinGestures.Core;
+using WinGestures.Native;
 
 namespace WinGestures.App
 {
@@ -57,10 +58,22 @@ namespace WinGestures.App
             return release != null && ReleaseInfo.IsNewer(release.Version, CurrentVersion, CurrentPrerelease != null);
         }
 
-        public static string UpdateFolder { get { return Path.Combine(AppPaths.DataFolder, "update"); } }
+        /// <summary>
+        /// Where a download is checked before it is used. The installed copy uses its own protected
+        /// folder: elsewhere another program could swap the file between the check and the install.
+        /// </summary>
+        public static string UpdateFolder
+        {
+            get { return Path.Combine(AppPaths.IsInstalledCopy ? AppPaths.InstallFolder : AppPaths.DataFolder, "update"); }
+        }
+
+        /// <summary>The installed copy without administrator rights can't replace itself; Windows has to ask first.</summary>
+        public static bool NeedsPermission { get { return AppPaths.IsInstalledCopy && !UserRights.IsElevated; } }
 
         /// <summary>Path of the previous exe kept during an update; deleted on the next start.</summary>
-        public static string OldExePath { get { return Application.ExecutablePath + ".old"; } }
+        public static string OldExePath { get { return OldExePathFor(Application.ExecutablePath); } }
+
+        public static string OldExePathFor(string exe) { return exe + ".old"; }
 
         private static HttpClient CreateClient()
         {
@@ -143,20 +156,40 @@ namespace WinGestures.App
         }
 
         /// <summary>
-        /// Puts the downloaded exe in place of the running one and starts it. The running exe is
-        /// renamed to .old (Windows allows renaming a running exe) and removed by the new version.
-        /// On success the caller must exit right away.
+        /// Puts an exe in place of <paramref name="target"/>. A running target is renamed to .old
+        /// (Windows allows that) and removed later. Only the contents are copied, so the mark for
+        /// files from the internet, which makes Windows warn again, stays behind.
         /// </summary>
-        public static void InstallAndRestart(string newExe, string fromVersion)
+        public static void ReplaceExe(string source, string target)
         {
-            string current = Application.ExecutablePath;
-            string old = OldExePath;
+            string old = OldExePathFor(target);
             if (File.Exists(old)) File.Delete(old);
-
-            File.Move(current, old);
+            bool replacing = File.Exists(target);
+            if (replacing) File.Move(target, old);
             try
             {
-                File.Copy(newExe, current);
+                File.WriteAllBytes(target, File.ReadAllBytes(source));
+            }
+            catch
+            {
+                // Put the old version back so nothing is lost.
+                TryDelete(target);
+                if (replacing) File.Move(old, target);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Puts the downloaded exe in place of the running one and starts it. On success the
+        /// caller must exit right away.
+        /// </summary>
+        public static void InstallAndRestart(string newExe, Version newVersion, string fromVersion)
+        {
+            string current = Application.ExecutablePath;
+            ReplaceExe(newExe, current);
+            try
+            {
+                if (AppPaths.IsInstalledCopy) Installer.RecordVersion(newVersion.ToString());
                 var start = new ProcessStartInfo(current)
                 {
                     Arguments = "--updated-from " + fromVersion + " --wait-pid " + Process.GetCurrentProcess().Id,
@@ -167,9 +200,8 @@ namespace WinGestures.App
             }
             catch
             {
-                // Put the old version back so nothing is lost.
                 TryDelete(current);
-                File.Move(old, current);
+                File.Move(OldExePath, current);
                 throw;
             }
             TryDelete(newExe);
@@ -178,6 +210,7 @@ namespace WinGestures.App
         /// <summary>Removes leftovers of a previous update. Called at start-up.</summary>
         public static void CleanUp()
         {
+            if (NeedsPermission) return;
             for (int i = 0; i < 10 && File.Exists(OldExePath); i++)
             {
                 if (TryDelete(OldExePath)) break;
@@ -193,7 +226,7 @@ namespace WinGestures.App
             }
         }
 
-        private static bool TryDelete(string path)
+        internal static bool TryDelete(string path)
         {
             try
             {

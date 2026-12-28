@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using WinGestures.Native;
 
 namespace WinGestures.App
 {
@@ -36,7 +37,7 @@ namespace WinGestures.App
         {
             try
             {
-                lock (Gate)
+                lock (Gate) UserRights.RunAsNormalUser(() =>
                 {
                     Directory.CreateDirectory(AppPaths.LogFolder);
                     var file = new FileInfo(AppPaths.LogFile);
@@ -48,7 +49,7 @@ namespace WinGestures.App
                     }
                     string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " " + level + " " + message + Environment.NewLine;
                     File.AppendAllText(AppPaths.LogFile, line, Encoding.UTF8);
-                }
+                });
             }
             catch
             {

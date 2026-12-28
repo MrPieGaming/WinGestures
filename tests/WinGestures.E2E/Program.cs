@@ -35,6 +35,7 @@ namespace WinGestures.E2E
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
         private static HookProc _mouseProc, _keyProc;
         private static int _failures;
+        private static int _outsideInput; // mouse events that neither this test nor WinGestures sent
         private static bool _direct; // WinGestures switches desktops / opens Task View without keys
 
         private static int Main(string[] args)
@@ -44,6 +45,12 @@ namespace WinGestures.E2E
             try
             {
                 Thread.Sleep(500);
+                int adminWindow = Array.IndexOf(args, "--admin-window");
+                if (adminWindow >= 0)
+                {
+                    AdminWindow(args[adminWindow + 1] == "works");
+                    return Finish();
+                }
                 BackClick();
                 ForwardClick();
                 ForwardScroll();
@@ -56,6 +63,11 @@ namespace WinGestures.E2E
             {
                 PostThreadMessage(hookThread, 0x0012, IntPtr.Zero, IntPtr.Zero);
             }
+            return Finish();
+        }
+
+        private static int Finish()
+        {
             Console.WriteLine(_failures == 0 ? "E2E: ALL PASSED" : "E2E: " + _failures + " CHECK(S) FAILED");
             return _failures == 0 ? 0 : 1;
         }
@@ -97,6 +109,7 @@ namespace WinGestures.E2E
             Console.WriteLine("== Hold Forward, move down, hold still -> pointer moves, page scrolls with it, then stops");
             var anchor = Center();
             Drain();
+            int outsideBefore = _outsideInput;
             Mouse(MOUSEEVENTF_XDOWN, 2);
             Thread.Sleep(100);
             for (int i = 0; i < 20; i++) { Move(0, 6); Thread.Sleep(10); }
@@ -116,6 +129,7 @@ namespace WinGestures.E2E
             var deltas = wheels.Select(x => (int)(short)(x.Data >> 16)).ToList();
             Console.WriteLine("   wheel events: " + wheels.Count + ", total delta " + deltas.Sum() +
                 (deltas.Count > 0 ? ", min " + deltas.Min() + ", max " + deltas.Max() : ""));
+            Console.WriteLine("   mouse events from outside the test: " + (_outsideInput - outsideBefore) + "; deltas " + string.Join(" ", deltas));
             Check(wheels.Count >= 5, "a stream of small wheel events followed the movement");
             Check(deltas.All(d => d < 0), "all wheel deltas scroll down");
             Check(deltas.All(d => Math.Abs(d) < 120), "every wheel delta is below one notch (120)");
@@ -159,6 +173,59 @@ namespace WinGestures.E2E
                 Check(!events.Any(x => !x.Keyboard && x.Message == WM_MOUSEWHEEL), "no extra drag scrolling after wheel input");
                 Check(!events.Any(x => !x.Keyboard && (x.Message == WM_XBUTTONDOWN || x.Message == WM_XBUTTONUP)), "no stray Forward click");
             }
+        }
+
+        /// <summary>
+        /// Gestures while a window of this program, which must run as administrator, is in front.
+        /// Windows hides that input from a WinGestures with normal rights (works = false).
+        /// </summary>
+        private static void AdminWindow(bool works)
+        {
+            Console.WriteLine("== Administrator window in front; gestures should " + (works ? "work" : "be blocked by Windows"));
+            _direct = DirectSwitchingFromLog();
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, VK_D);
+            Thread.Sleep(1500);
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, (ushort)VK_LEFT);
+            Thread.Sleep(1500);
+            int start = DesktopIndex();
+            Check(start == 0 && DesktopCount() >= 2, "a second desktop exists to the right of the current one");
+            using (var window = TestWindow.Show())
+            {
+                Check(window.ToFront(), "the administrator window is in front");
+                window.PointInside();
+                Thread.Sleep(200);
+                Drain();
+                Mouse(MOUSEEVENTF_XDOWN, 2);
+                for (int i = 0; i < 15; i++) { Move(0, 4); Thread.Sleep(15); }
+                Thread.Sleep(200);
+                Mouse(MOUSEEVENTF_XUP, 2);
+                Thread.Sleep(300);
+                var wheels = window.Wheels.ToArray();
+                Console.WriteLine("   the window received " + wheels.Length + " wheel steps, total " + wheels.Sum());
+                Check(works ? wheels.Length > 1 && wheels.All(d => d < 0) : wheels.Length == 0, works ? "Forward drag scrolled the administrator window" : "Forward drag did nothing");
+
+                Check(window.ToFront(), "the administrator window is still in front");
+                Drain();
+                Mouse(MOUSEEVENTF_XDOWN, 1);
+                Thread.Sleep(60);
+                for (int i = 0; i < 10; i++) { Move(-20, 0); Thread.Sleep(10); }
+                Mouse(MOUSEEVENTF_XUP, 1);
+                Thread.Sleep(600);
+                var keys = Drain();
+                if (works)
+                {
+                    Check(WaitForDesktop(start + 1), "Back swipe switched to the desktop on the right");
+                    if (_direct) CheckNoKeys(keys, "no shortcut keys were sent (switched directly)");
+                    Thread.Sleep(800);
+                    KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, (ushort)VK_LEFT);
+                    Thread.Sleep(1200);
+                }
+                else Check(DesktopIndex() == start, "Back swipe did nothing");
+            }
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, (ushort)VK_RIGHT);
+            Thread.Sleep(1200);
+            KeyChord((ushort)VK_LWIN, (ushort)VK_LCONTROL, VK_F4);
+            Thread.Sleep(1200);
         }
 
         private static void SwitchDesktops(bool invertDesktop)
@@ -701,6 +768,7 @@ namespace WinGestures.E2E
             {
                 var d = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(MSLLHOOKSTRUCT));
                 long extra = d.dwExtraInfo.ToInt64();
+                if ((d.flags & 1) == 0) Interlocked.Increment(ref _outsideInput); // not injected: a real mouse or Remote Desktop
                 if ((extra & TagMask) == Tag)
                     Events.Enqueue(new Seen { Message = (int)w, Data = d.mouseData, Extra = extra, Time = Clock.Elapsed.TotalSeconds });
             }

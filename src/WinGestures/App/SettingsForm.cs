@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
 using WinGestures.Core;
+using WinGestures.Native;
 
 namespace WinGestures.App
 {
@@ -18,14 +19,20 @@ namespace WinGestures.App
         private readonly CheckBox _debugLog;
         private readonly CheckBox _checkUpdates;
         private readonly CheckBox _autoInstall;
+        private readonly CheckBox _adminMode;
+        private bool _appliedAdminMode; // not part of the settings file: it's on when the scheduled task exists
         private readonly GestureSettings _original;
         private readonly Button _apply;
         private GestureSettings _applied; // what is currently in effect; Apply is enabled when the form differs
 
         public GestureSettings Result { get; private set; }
 
-        public SettingsForm(GestureSettings settings, Icon icon)
+        /// <summary>After OK: "Work in administrator apps" as chosen, or null if it didn't change.</summary>
+        public bool? AdminModeResult { get; private set; }
+
+        public SettingsForm(GestureSettings settings, Icon icon, bool adminMode = false)
         {
+            _appliedAdminMode = adminMode;
             _original = settings.Clone();
             Text = "WinGestures Settings";
             Icon = icon;
@@ -64,9 +71,18 @@ namespace WinGestures.App
             _directSwitching = AddCheck(table, "Switch desktops and open Task View directly (experimental)");
             AddHint(table, "Works even while Parsec or Remote Desktop captures the keyboard. Off: sends Win+Ctrl+Arrow and Win+Tab.");
 
+            AddHeader(table, "Administrator apps");
+            _adminMode = AddCheck(table, "Work in administrator apps");
+            _adminMode.Checked = adminMode;
+            _adminMode.Enabled = AppPaths.IsInstalledCopy && UserRights.CanElevate;
+            AddHint(table, !AppPaths.IsInstalledCopy ? "Install WinGestures first: right-click its icon next to the clock and choose Install WinGestures."
+                : !UserRights.CanElevate ? "Needs a Windows account that is an administrator."
+                : "Many games, Task Manager and other apps run as administrator. Windows asks for permission once, and WinGestures restarts.");
+
             AddHeader(table, "Updates (version " + Updater.CurrentVersionText + ")");
             _checkUpdates = AddCheck(table, "Check for updates automatically (once a day, from GitHub)");
             _autoInstall = AddCheck(table, "Install updates automatically");
+            if (Updater.NeedsPermission) AddHint(table, "Windows asks for permission for each update, unless \"Work in administrator apps\" is on.");
             _checkUpdates.CheckedChanged += (s, e) => _autoInstall.Enabled = _checkUpdates.Checked;
 
             AddHeader(table, "Troubleshooting");
@@ -84,7 +100,7 @@ namespace WinGestures.App
             _apply.Click += (s, e) => ApplyNow();
             var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
             var ok = new Button { Text = "OK", AutoSize = true };
-            ok.Click += (s, e) => { Result = Collect(); DialogResult = DialogResult.OK; Close(); };
+            ok.Click += (s, e) => { Result = Collect(); AdminModeResult = ChangedAdminMode; DialogResult = DialogResult.OK; Close(); };
             var defaults = new Button { Text = "Restore defaults", AutoSize = true };
             defaults.Click += (s, e) => Fill(new GestureSettings());
             // Right to left: Apply ends up rightmost, as in standard Windows dialogs.
@@ -108,13 +124,29 @@ namespace WinGestures.App
                 number.ValueChanged += (s, e) => { number.Tag = number.Value; UpdateApplyButton(); };
                 number.TextChanged += (s, e) => UpdateApplyButton(); // while typing, before the value is committed
             }
-            foreach (var c in new[] { _invertScroll, _invertDesktop, _directSwitching, _debugLog, _checkUpdates, _autoInstall })
+            foreach (var c in new[] { _invertScroll, _invertDesktop, _directSwitching, _debugLog, _checkUpdates, _autoInstall, _adminMode })
                 c.CheckedChanged += (s, e) => UpdateApplyButton();
             UpdateApplyButton();
         }
 
         /// <summary>Raised when Apply is clicked, with the settings to apply. The window stays open.</summary>
         public event Action<GestureSettings> Applied;
+
+        /// <summary>Raised by Apply, after <see cref="Applied"/>, when "Work in administrator apps" changed.</summary>
+        public event Action<bool> AdminModeChanged;
+
+        private bool? ChangedAdminMode
+        {
+            get { return _adminMode.Checked != _appliedAdminMode ? _adminMode.Checked : (bool?)null; }
+        }
+
+        /// <summary>Shows what administrator mode really is, for example after the prompt was declined.</summary>
+        public void SetAdminMode(bool on)
+        {
+            _appliedAdminMode = on;
+            _adminMode.Checked = on;
+            UpdateApplyButton();
+        }
 
         /// <summary>
         /// Called by the owner when the applied settings change from outside (for example
@@ -133,13 +165,20 @@ namespace WinGestures.App
             _applied = s.Clone();
             var handler = Applied;
             if (handler != null) handler(s);
+            var adminMode = ChangedAdminMode;
+            if (adminMode.HasValue)
+            {
+                _appliedAdminMode = adminMode.Value;
+                var changed = AdminModeChanged;
+                if (changed != null) changed(adminMode.Value);
+            }
             UpdateApplyButton();
         }
 
         private void UpdateApplyButton()
         {
             if (_apply == null || _applied == null) return;
-            _apply.Enabled = Peek().ToText() != _applied.ToText();
+            _apply.Enabled = ChangedAdminMode.HasValue || Peek().ToText() != _applied.ToText();
         }
 
         /// <summary>

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using WinGestures.Core;
+using WinGestures.Native;
 
 namespace WinGestures.App
 {
@@ -26,11 +27,14 @@ namespace WinGestures.App
         {
             try
             {
-                Directory.CreateDirectory(AppPaths.DataFolder);
-                string tmp = AppPaths.SettingsFile + ".tmp";
-                File.WriteAllText(tmp, settings.ToText(), new UTF8Encoding(false));
-                if (File.Exists(AppPaths.SettingsFile)) File.Replace(tmp, AppPaths.SettingsFile, null);
-                else File.Move(tmp, AppPaths.SettingsFile);
+                UserRights.RunAsNormalUser(() =>
+                {
+                    Directory.CreateDirectory(AppPaths.DataFolder);
+                    string tmp = AppPaths.SettingsFile + ".tmp";
+                    File.WriteAllText(tmp, settings.ToText(), new UTF8Encoding(false));
+                    if (File.Exists(AppPaths.SettingsFile)) File.Replace(tmp, AppPaths.SettingsFile, null);
+                    else File.Move(tmp, AppPaths.SettingsFile);
+                });
             }
             catch (Exception ex)
             {
